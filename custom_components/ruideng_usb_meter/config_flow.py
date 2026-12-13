@@ -12,7 +12,6 @@ from homeassistant.components.bluetooth import (
 from homeassistant.components.usb import get_serial_by_id
 from homeassistant.config_entries import (
     ConfigEntry,
-    ConfigFlow,
     ConfigFlowResult,
 )
 from homeassistant.const import CONF_ADDRESS, CONF_MODEL, CONF_PORT
@@ -58,6 +57,7 @@ from .ownership import async_remember_server
 from .protocol.rdusb import RdUsbServerInfo, is_tc_model
 from .protocol.tc import TcReading
 from .protocol.um import UmReading
+from .reconfigure import ReconfigureMixin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ def _list_serial_ports() -> list[SelectOptionDict]:
     ]
 
 
-class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
+class RdTechConfigFlow(ReconfigureMixin, domain=DOMAIN):
     """Set up a meter over BLE, Bluetooth classic or a serial port."""
 
     VERSION = 1

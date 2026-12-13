@@ -61,6 +61,16 @@
         "data": {
           "model": "Meter model"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure",
+        "description": "Change how Home Assistant reaches this meter. The entry and its entities stay; the meter is checked before anything is saved.",
+        "data": {
+          "rdusb_url": "rd-usb URL",
+          "address": "Bluetooth address",
+          "channel": "RFCOMM channel",
+          "port": "Serial port"
+        }
       }
     },
     "error": {
@@ -69,7 +79,11 @@
       "no_devices_found": "The selected meter is no longer visible.",
       "invalid_url": "Enter an http:// or https:// address.",
       "cannot_connect_rdusb": "No rd-usb server answered at this address.",
-      "held_by_rdusb": "The meter is held by rd-usb at {holder}, which did not release it. Disconnect it in rd-usb and try again."
+      "held_by_rdusb": "The meter is held by rd-usb at {holder}, which did not release it. Disconnect it in rd-usb and try again.",
+      "wrong_meter": "This is a different meter than the one this entry reads.",
+      "invalid_port": "Enter the serial port.",
+      "meter_configured": "Another entry already reads the meter at this address.",
+      "rdusb_wrong_meter": "This rd-usb server is configured for a different meter."
     },
     "abort": {
       "already_configured": "This meter is already configured.",
@@ -77,7 +91,8 @@
       "not_supported": "This Bluetooth device is not a supported meter.",
       "already_in_progress": "Setup of this meter is already in progress.",
       "cannot_connect_rdusb": "The rd-usb server is not reachable from Home Assistant at the address it announced.",
-      "already_configured_other_transport": "This TC66 is already set up over another connection ({title}). To change how it connects, use Reconfigure on that entry."
+      "already_configured_other_transport": "This TC66 is already set up over another connection ({title}). To change how it connects, use Reconfigure on that entry.",
+      "reconfigure_successful": "The connection was updated."
     }
   },
   "options": {

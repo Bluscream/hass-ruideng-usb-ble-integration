@@ -61,6 +61,16 @@
         "data": {
           "model": "Modell"
         }
+      },
+      "reconfigure": {
+        "title": "Neu konfigurieren",
+        "description": "Ändere, wie Home Assistant dieses Messgerät erreicht. Eintrag und Entitäten bleiben erhalten; das Messgerät wird vor dem Speichern geprüft.",
+        "data": {
+          "rdusb_url": "rd-usb-URL",
+          "address": "Bluetooth-Adresse",
+          "channel": "RFCOMM-Kanal",
+          "port": "Serieller Port"
+        }
       }
     },
     "error": {
@@ -69,7 +79,11 @@
       "no_devices_found": "Das gewählte Messgerät ist nicht mehr sichtbar.",
       "invalid_url": "Gib eine http://- oder https://-Adresse ein.",
       "cannot_connect_rdusb": "Unter dieser Adresse antwortet kein rd-usb-Server.",
-      "held_by_rdusb": "Das Messgerät wird von rd-usb unter {holder} belegt und wurde nicht freigegeben. Trenne es in rd-usb und versuche es erneut."
+      "held_by_rdusb": "Das Messgerät wird von rd-usb unter {holder} belegt und wurde nicht freigegeben. Trenne es in rd-usb und versuche es erneut.",
+      "wrong_meter": "Das ist ein anderes Messgerät als das dieses Eintrags.",
+      "invalid_port": "Gib den seriellen Port an.",
+      "meter_configured": "Ein anderer Eintrag liest das Messgerät unter dieser Adresse bereits.",
+      "rdusb_wrong_meter": "Dieser rd-usb-Server ist für ein anderes Messgerät eingerichtet."
     },
     "abort": {
       "already_configured": "Dieses Messgerät ist bereits eingerichtet.",
@@ -77,7 +91,8 @@
       "not_supported": "Dieses Bluetooth-Gerät ist kein unterstütztes Messgerät.",
       "already_in_progress": "Die Einrichtung dieses Messgeräts läuft bereits.",
       "cannot_connect_rdusb": "Der rd-usb-Server ist unter der angekündigten Adresse von Home Assistant aus nicht erreichbar.",
-      "already_configured_other_transport": "Dieses TC66 ist bereits über eine andere Verbindung eingerichtet ({title}). Um die Verbindung zu ändern, nutze „Neu konfigurieren“ bei diesem Eintrag."
+      "already_configured_other_transport": "Dieses TC66 ist bereits über eine andere Verbindung eingerichtet ({title}). Um die Verbindung zu ändern, nutze „Neu konfigurieren“ bei diesem Eintrag.",
+      "reconfigure_successful": "Die Verbindung wurde geändert."
     }
   },
   "options": {
