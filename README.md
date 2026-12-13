@@ -176,6 +176,14 @@ exactly like their direct-mode counterparts.
   connection (Bluetooth classic, BLE or serial; the MAC is prefilled from rd-usb), frees the meter
   from rd-usb, checks that it answers and then switches.
 
+*Reconfigure* (entry menu) changes the details of the current connection instead: the rd-usb
+URL, the Bluetooth address and RFCOMM channel, or the serial port. The meter is checked first
+(a TC66 must report the same serial number) and nothing is saved if it does not answer.
+
+A TC66 is recognised by its serial number across BLE and USB: adding it over the other
+connection aborts and points to the existing entry. The same rd-usb server reached as `nas`,
+`nas.local` or by IP is recognised as one server.
+
 The entry, its device, its entity IDs and their history all stay the same. Entities rd-usb cannot
 feed become unavailable while the entry reads through rd-usb.
 
