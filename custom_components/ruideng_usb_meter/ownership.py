@@ -134,7 +134,7 @@ async def async_release_meter(hass: HomeAssistant, entry: ConfigEntry) -> None:
         holder = redact_url(url)
         _LOGGER.info("rd-usb at %s holds %s; closing its session first", holder, address)
         if not await _close_session(client):
-            _create_issue(hass, entry, holder, "meter_held")
+            create_issue(hass, entry, holder, "meter_held")
             raise MeterHeldError(holder)
     async_clear_issue(hass, entry)
 
@@ -149,12 +149,13 @@ async def async_check_holder(hass: HomeAssistant, entry: ConfigEntry) -> None:
         return
     if holders := await _async_holders(hass, address):
         holder = redact_url(holders[0][0])
-        _create_issue(hass, entry, holder, "meter_in_use")
+        create_issue(hass, entry, holder, "meter_in_use")
         raise MeterHeldError(holder)
     async_clear_issue(hass, entry)
 
 
-def _create_issue(hass: HomeAssistant, entry: ConfigEntry, holder: str, key: str) -> None:
+def create_issue(hass: HomeAssistant, entry: ConfigEntry, holder: str, key: str) -> None:
+    """Raise the entry's repair issue ``key``, naming the rd-usb server that holds the meter."""
     ir.async_create_issue(
         hass,
         DOMAIN,

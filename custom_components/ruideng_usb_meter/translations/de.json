@@ -181,10 +181,10 @@
         "name": "Lastwiderstand"
       },
       "data_plus": {
-        "name": "D+-Spannung"
+        "name": "Spannung Data plus"
       },
       "data_minus": {
-        "name": "D−-Spannung"
+        "name": "Spannung Data minus"
       },
       "temperature_f": {
         "name": "Temperatur (°F)"
@@ -248,6 +248,9 @@
     },
     "meter_held": {
       "message": "Das Messgerät wird von rd-usb unter {holder} belegt und wurde nicht freigegeben."
+    },
+    "meter_retaken": {
+      "message": "rd-usb unter {holder} hat sich direkt nach dem Schließen der Sitzung wieder mit dem Messgerät verbunden; etwas anderes öffnet sie erneut, daher bleibt das Messgerät bei rd-usb."
     }
   },
   "issues": {
@@ -258,6 +261,10 @@
     "meter_held": {
       "title": "{meter} ist durch eine andere rd-usb-Sitzung belegt",
       "description": "rd-usb unter {holder} ist mit {meter} verbunden und hat die Sitzung auf Anfrage nicht geschlossen. Das Messgerät erlaubt nur eine Verbindung, daher verbindet Home Assistant sich erst direkt, wenn es frei ist. Trenne es in rd-usb oder stelle diesen Eintrag in den Optionen auf rd-usb um."
+    },
+    "meter_retaken": {
+      "title": "{meter} wurde von rd-usb zurückgeholt",
+      "description": "Home Assistant hat die rd-usb-Sitzung unter {holder} geschlossen, aber rd-usb hat sich sofort wieder mit {meter} verbunden. Etwas außerhalb von Home Assistant (zum Beispiel ein Watchdog oder ein anderer rd-usb-Client) öffnet sie erneut, daher kann keine direkte Verbindung übernehmen. Beende, was die Sitzung wieder öffnet, und schalte den Schalter danach erneut aus."
     }
   }
 }

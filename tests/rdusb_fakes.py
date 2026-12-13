@@ -72,6 +72,8 @@ class FakeSocket:
     emitted: list[tuple[str, object]] = field(default_factory=list)
     fail_connect: bool = False
     shutdowns: int = 0
+    # Server events fired in order after an emitted event, like rd-usb's status pushes.
+    replies: dict[str, list[str]] = field(default_factory=dict)
 
     def on(self, event: str, handler: Callable[..., object]) -> None:
         self.handlers[event] = handler
@@ -93,6 +95,8 @@ class FakeSocket:
 
     async def emit(self, event: str, data: object = None) -> None:
         self.emitted.append((event, data))
+        for reply in self.replies.get(event, []):
+            await self.fire(reply)
 
     async def shutdown(self) -> None:
         self.shutdowns += 1

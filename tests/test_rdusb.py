@@ -53,6 +53,7 @@ from .rdusb_fakes import (
 )
 
 BASE = "http://nas:5010/"
+SWITCH = "custom_components.ruideng_usb_meter.switch"
 
 
 @dataclass
@@ -409,6 +410,9 @@ async def test_pushed_updates(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
         for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
     }
     assert keys == RDUSB_UM_SENSORS | {"rdusb_connected"}
+    # D+ and D- must not slug to the same name (which made one of them "..._2").
+    assert _entity_id(hass, "sensor", entry, "data_plus") == "sensor.meter_data_plus_voltage"
+    assert _entity_id(hass, "sensor", entry, "data_minus") == "sensor.meter_data_minus_voltage"
 
     voltage = _entity_id(hass, "sensor", entry, "voltage")
     switch = _entity_id(hass, "switch", entry, "rdusb_connected")
@@ -439,10 +443,61 @@ async def test_switch_starts_and_stops_rdusb(hass: HomeAssistant, rdusb: RdUsbSi
     switch = _entity_id(hass, "switch", entry, "rdusb_connected")
     assert _state(hass, switch) == STATE_OFF
     socket = rdusb.sockets.last
+    socket.replies = {"open": ["connected"], "close": ["disconnecting", "disconnected"]}
     await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
     assert socket.emitted == [("open", {"version": "UM34C", "name": "2026-12-13", "rate": 2.0})]
-    await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+    assert _state(hass, switch) == STATE_ON
+    with patch(f"{SWITCH}.RETAKE_WINDOW", 0.05):
+        await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
     assert socket.emitted[-1] == ("close", None)
+    assert _state(hass, switch) == STATE_OFF
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id(entry)) is None
+
+
+async def test_switch_off_reports_rdusb_reconnecting_after_close(
+    hass: HomeAssistant, rdusb: RdUsbSim, caplog: pytest.LogCaptureFixture
+) -> None:
+    """rd-usb reconnects right after our close (e.g. a watchdog): fail loudly, raise the issue."""
+    entry = _rdusb_entry()
+    await _setup(hass, entry)
+    switch = _entity_id(hass, "switch", entry, "rdusb_connected")
+    assert _state(hass, switch) == STATE_ON
+    socket = rdusb.sockets.last
+    socket.replies = {"close": ["disconnecting", "disconnected", "connecting", "connected"]}
+    with (
+        patch(f"{SWITCH}.RETAKE_WINDOW", 0.2),
+        pytest.raises(HomeAssistantError) as raised,
+    ):
+        await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+    assert raised.value.translation_key == "meter_retaken"
+    assert raised.value.translation_placeholders == {"holder": "http://nas:5010/"}
+    assert socket.emitted == [("close", None)]
+    assert _state(hass, switch) == STATE_ON
+    assert "reconnected to Meter right after Home Assistant closed" in caplog.text
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id(entry))
+    assert issue is not None
+    assert issue.translation_key == "meter_retaken"
+    assert issue.translation_placeholders == {"meter": "Meter", "holder": "http://nas:5010/"}
+
+    # Turning it on again is a deliberate choice for rd-usb and clears the issue.
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id(entry)) is None
+
+
+async def test_switch_off_reports_close_never_confirmed(
+    hass: HomeAssistant, rdusb: RdUsbSim
+) -> None:
+    entry = _rdusb_entry()
+    await _setup(hass, entry)
+    switch = _entity_id(hass, "switch", entry, "rdusb_connected")
+    with (
+        patch(f"{SWITCH}.CLOSE_TIMEOUT", 0.05),
+        pytest.raises(HomeAssistantError) as raised,
+    ):
+        await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+    assert raised.value.translation_key == "meter_held"
+    assert rdusb.sockets.last.emitted == [("close", None)]
+    assert _state(hass, switch) == STATE_ON
 
 
 async def test_tc66_via_rdusb_uses_group_0_keys(hass: HomeAssistant, rdusb: RdUsbSim) -> None:

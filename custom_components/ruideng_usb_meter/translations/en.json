@@ -181,10 +181,10 @@
         "name": "Load resistance"
       },
       "data_plus": {
-        "name": "D+ voltage"
+        "name": "Data plus voltage"
       },
       "data_minus": {
-        "name": "D- voltage"
+        "name": "Data minus voltage"
       },
       "temperature_f": {
         "name": "Temperature (°F)"
@@ -248,6 +248,9 @@
     },
     "meter_held": {
       "message": "The meter is held by rd-usb at {holder}, which did not release it."
+    },
+    "meter_retaken": {
+      "message": "rd-usb at {holder} reconnected to the meter right after the session was closed; something else keeps reopening it, so the meter stays with rd-usb."
     }
   },
   "issues": {
@@ -258,6 +261,10 @@
     "meter_held": {
       "title": "{meter} is held by another rd-usb session",
       "description": "rd-usb at {holder} is connected to {meter} and did not close its session when asked. The meter accepts only one connection, so Home Assistant does not connect directly until it is free. Disconnect it in rd-usb, or switch this entry to read through rd-usb in its options."
+    },
+    "meter_retaken": {
+      "title": "{meter} was taken back by rd-usb",
+      "description": "Home Assistant closed the rd-usb session at {holder}, but rd-usb reconnected to {meter} right away. Something outside Home Assistant (for example a watchdog or another rd-usb client) keeps reopening it, so a direct connection cannot take over. Stop whatever reopens the session, then turn the switch off again."
     }
   }
 }

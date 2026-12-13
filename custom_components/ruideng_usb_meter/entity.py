@@ -29,16 +29,18 @@ class RdTechEntity[R: Reading](CoordinatorEntity[RdTechCoordinator[R]]):
         self.entity_description = description
         self._attr_unique_id = f"{base_id}_{description.key}"
         address = entry.data.get(CONF_ADDRESS)
+        # Build the DeviceInfo in one go: HA deprecates mutating "connections" after construction.
+        connections = {(CONNECTION_BLUETOOTH, str(address))} if address else set()
         device = DeviceInfo(
             identifiers={(DOMAIN, base_id)},
+            connections=connections,
             manufacturer=MANUFACTURER,
             # Every entry stores the model; the config flow learns it from the first reading.
             model=str(entry.data[CONF_MODEL]),
             name=entry.title,
         )
-        if address:
-            device["connections"] = {(CONNECTION_BLUETOOTH, str(address))}
-        # Only a direct TC66 connection reports these; leave them untouched otherwise.
+        # Only a direct TC66 connection reports these; omit the keys otherwise so the
+        # registry keeps the last known values instead of being cleared to None.
         reading = coordinator.data
         if isinstance(reading, TcReading):
             device["sw_version"] = reading.firmware
