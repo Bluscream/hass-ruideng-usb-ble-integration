@@ -46,11 +46,15 @@ from .const import (
     Family,
     Transport,
 )
-from .coordinator import build_meter
-from .flow_helpers import normalize_mac, normalize_rdusb_url, probe_rdusb, rdusb_unique_id
+from .flow_helpers import (
+    normalize_mac,
+    normalize_rdusb_url,
+    probe_direct,
+    probe_rdusb,
+    rdusb_unique_id,
+)
 from .options_flow import RdTechOptionsFlow
 from .ownership import async_remember_server
-from .protocol.errors import RdTechError
 from .protocol.rdusb import RdUsbServerInfo
 from .protocol.tc import TcReading
 from .protocol.um import UmReading
@@ -86,6 +90,8 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovery: BluetoothServiceInfoBleak | None = None
         self._rdusb_url: URL | None = None
         self._rdusb_address: str | None = None
+        # Form placeholders, e.g. the rd-usb server named by a held_by_rdusb error.
+        self._placeholders: dict[str, str] = {"holder": ""}
 
     @staticmethod
     @callback
@@ -93,16 +99,15 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         """Return the options flow."""
         return RdTechOptionsFlow()
 
-    async def _probe(self, data: dict[str, Any]) -> UmReading | TcReading | None:
-        """Read once from the meter; None when it does not answer."""
-        meter = build_meter(self.hass, data)
-        try:
-            return await meter.read()
-        except RdTechError as err:
-            _LOGGER.debug("Probe of %s failed: %s", data, err)
-            return None
-        finally:
-            await meter.close()
+    async def _probe(
+        self, data: dict[str, Any], errors: dict[str, str]
+    ) -> UmReading | TcReading | None:
+        """Release the meter from rd-usb and read it once; on failure fill ``errors``."""
+        probe = await probe_direct(self.hass, data)
+        if probe.reading is None:
+            errors["base"] = probe.error
+            self._placeholders.update(probe.placeholders)
+        return probe.reading
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:  # noqa: ARG002 - menu step.
         """Choose how the meter is connected."""
@@ -132,13 +137,12 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="no_devices_found")
         errors: dict[str, str] = {}
         if user_input is not None:
-            result = await self._create_ble_entry(self._discovery)
+            result = await self._create_ble_entry(self._discovery, errors)
             if result is not None:
                 return result
-            errors["base"] = "cannot_connect"
         return self.async_show_form(
             step_id="bluetooth_confirm",
-            description_placeholders={"name": self._discovery.name},
+            description_placeholders={"name": self._discovery.name, **self._placeholders},
             errors=errors,
         )
 
@@ -162,10 +166,9 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 await self.async_set_unique_id(info.address, raise_on_progress=False)
                 self._abort_if_unique_id_configured()
-                result = await self._create_ble_entry(info)
+                result = await self._create_ble_entry(info, errors)
                 if result is not None:
                     return result
-                errors["base"] = "cannot_connect"
         if not found:
             return self.async_abort(reason="no_devices_found")
         options = [
@@ -174,6 +177,7 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         ]
         return self.async_show_form(
             step_id="ble",
+            description_placeholders=self._placeholders,
             data_schema=probatio.Schema(
                 {
                     probatio.Required(CONF_ADDRESS): SelectSelector(
@@ -184,7 +188,9 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def _create_ble_entry(self, info: BluetoothServiceInfoBleak) -> ConfigFlowResult | None:
+    async def _create_ble_entry(
+        self, info: BluetoothServiceInfoBleak, errors: dict[str, str]
+    ) -> ConfigFlowResult | None:
         self._abort_if_meter_configured(info.address)
         data: dict[str, Any] = {
             CONF_TRANSPORT: Transport.BLE,
@@ -192,7 +198,7 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_ADDRESS: info.address,
             CONF_MODEL: "TC66C",
         }
-        if await self._probe(data) is None:
+        if await self._probe(data, errors) is None:
             return None
         return self.async_create_entry(title=f"TC66C {info.address}", data=data)
 
@@ -213,15 +219,16 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_ADDRESS: address,
                     CONF_CHANNEL: int(user_input[CONF_CHANNEL]),
                 }
-                reading = await self._probe(data)
+                reading = await self._probe(data, errors)
                 if isinstance(reading, UmReading):
                     data[CONF_MODEL] = reading.model.name
                     return self.async_create_entry(
                         title=f"{reading.model.name} {address}", data=data
                     )
-                errors["base"] = "cannot_connect"
+                errors.setdefault("base", "cannot_connect")
         return self.async_show_form(
             step_id="rfcomm",
+            description_placeholders=self._placeholders,
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema(
                     {
@@ -246,10 +253,8 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_FAMILY: family,
                 CONF_PORT: str(user_input[CONF_PORT]).strip(),
             }
-            reading = await self._probe(data)
-            if reading is None:
-                errors["base"] = "cannot_connect"
-            else:
+            reading = await self._probe(data, errors)
+            if reading is not None:
                 return await self._create_serial_entry(data, reading)
         ports = await self.hass.async_add_executor_job(_list_serial_ports)
         return self.async_show_form(

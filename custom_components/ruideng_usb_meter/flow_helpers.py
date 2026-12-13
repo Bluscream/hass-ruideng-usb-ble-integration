@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass, field
+from typing import Any
 
+from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from yarl import URL
 
 from .const import Family
-from .coordinator import build_rdusb_client
+from .coordinator import build_meter, build_rdusb_client
+from .ownership import MeterHeldError, async_release_address
 from .protocol.errors import RdTechError
 from .protocol.rdusb import RdUsbServerInfo
+from .protocol.tc import TcReading
+from .protocol.um import UmReading
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,6 +71,36 @@ def rdusb_unique_id(host: str, port: int | None, path: str = "/") -> str:
 def family_of(info: RdUsbServerInfo) -> Family:
     """Return the protocol family of the meter rd-usb is configured for."""
     return Family.TC66 if info.is_tc66 else Family.UM
+
+
+@dataclass(slots=True)
+class DirectProbe:
+    """Outcome of a direct probe: the reading, or the form error and its placeholders."""
+
+    reading: UmReading | TcReading | None = None
+    error: str = "cannot_connect"
+    placeholders: dict[str, str] = field(default_factory=dict)
+
+
+async def probe_direct(hass: HomeAssistant, data: dict[str, Any]) -> DirectProbe:
+    """Free the meter from rd-usb, then read it once over the direct transport in ``data``.
+
+    A meter accepts one connection, so a Bluetooth address held by a known rd-usb server is
+    released first, as at entry setup. Serial ports cannot be matched to rd-usb's MACs.
+    """
+    if address := data.get(CONF_ADDRESS):
+        try:
+            await async_release_address(hass, str(address))
+        except MeterHeldError as err:
+            return DirectProbe(error="held_by_rdusb", placeholders={"holder": err.holder})
+    meter = build_meter(hass, data)
+    try:
+        return DirectProbe(reading=await meter.read())
+    except RdTechError as err:
+        _LOGGER.debug("Probe of %s failed: %s", data, err)
+        return DirectProbe()
+    finally:
+        await meter.close()
 
 
 async def probe_rdusb(hass: HomeAssistant, url: URL) -> RdUsbServerInfo | None:

@@ -130,13 +130,24 @@ async def async_release_meter(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if (address := _address(entry)) is None:
         async_clear_issue(hass, entry)
         return
+    try:
+        await async_release_address(hass, address)
+    except MeterHeldError as err:
+        create_issue(hass, entry, err.holder, "meter_held")
+        raise
+    async_clear_issue(hass, entry)
+
+
+async def async_release_address(hass: HomeAssistant, address: str) -> None:
+    """Close every known rd-usb session on the meter at ``address``; MeterHeldError if one stays.
+
+    Also used by the config and options flows before a direct probe, where no entry exists yet.
+    """
     for url, client in await _async_holders(hass, address):
         holder = redact_url(url)
         _LOGGER.info("rd-usb at %s holds %s; closing its session first", holder, address)
         if not await _close_session(client):
-            create_issue(hass, entry, holder, "meter_held")
             raise MeterHeldError(holder)
-    async_clear_issue(hass, entry)
 
 
 async def async_check_holder(hass: HomeAssistant, entry: ConfigEntry) -> None:

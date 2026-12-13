@@ -428,6 +428,107 @@ async def test_switch_rejects_server_used_by_other_entry(
     assert entry.data[CONF_TRANSPORT] == Transport.RFCOMM
 
 
+# Direct probes in the flows free the meter first
+
+
+async def _rfcomm_flow(hass: HomeAssistant) -> dict[str, Any]:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "rfcomm"}
+    )
+    return dict(
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_ADDRESS: MAC, CONF_CHANNEL: 1}
+        )
+    )
+
+
+async def test_rfcomm_flow_releases_rdusb_before_probe(
+    hass: HomeAssistant, holder: FakeHolder
+) -> None:
+    result = await _rfcomm_flow(hass)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_MODEL] == "UM34C"
+    # FakeHolder.close_meter asserts no direct link was opened before the close.
+    assert holder.events[:3] == ["fetch", "start", "close"]
+    assert holder.sim.links[0].opens == 1
+
+
+async def test_rfcomm_flow_names_holder_that_keeps_meter(
+    hass: HomeAssistant, holder: FakeHolder
+) -> None:
+    holder.lets_go = False
+    result = await _rfcomm_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "held_by_rdusb"}
+    assert result["description_placeholders"] == {"holder": SERVER}
+    assert holder.sim.links == []
+
+
+def _rdusb_born_entry(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="rdusb_nas:5010",
+        title="UM34C via rd-usb (nas)",
+        data={
+            CONF_TRANSPORT: Transport.RDUSB,
+            CONF_FAMILY: Family.UM,
+            CONF_MODEL: "UM34C",
+            CONF_RDUSB_URL: SERVER,
+            CONF_ADDRESS: MAC,
+        },
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def _use_direct(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["menu_options"] == ["settings", "use_direct"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "use_direct"}
+    )
+    assert result["step_id"] == "direct_setup"
+    schema = result["data_schema"]
+    assert schema is not None
+    suggested = {
+        str(key): key.description["suggested_value"]
+        for key in schema.schema
+        if key.description and "suggested_value" in key.description
+    }
+    assert suggested[CONF_ADDRESS] == MAC
+    return dict(
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {CONF_TRANSPORT: Transport.RFCOMM, CONF_ADDRESS: MAC, CONF_CHANNEL: 1},
+        )
+    )
+
+
+async def test_rdusb_born_entry_switches_direct(hass: HomeAssistant, holder: FakeHolder) -> None:
+    entry = _rdusb_born_entry(hass)
+    result = await _use_direct(hass, entry)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert holder.events[:3] == ["fetch", "start", "close"]
+    assert entry.unique_id == "rdusb_nas:5010"
+    assert entry.data[CONF_TRANSPORT] == Transport.RFCOMM
+    assert entry.data[CONF_ADDRESS] == MAC
+    assert entry.data[CONF_CHANNEL] == 1
+    assert entry.data[CONF_MODEL] == "UM34C"
+    # Kept so "Read through rd-usb" is prefilled when switching back.
+    assert entry.data[CONF_RDUSB_URL] == SERVER
+
+
+async def test_rdusb_born_entry_reports_holder(hass: HomeAssistant, holder: FakeHolder) -> None:
+    holder.lets_go = False
+    entry = _rdusb_born_entry(hass)
+    result = await _use_direct(hass, entry)
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "held_by_rdusb"}
+    assert result["description_placeholders"] == {"holder": SERVER}
+    assert entry.data[CONF_TRANSPORT] == Transport.RDUSB
+
+
 # Busy detection on the RFCOMM link
 
 

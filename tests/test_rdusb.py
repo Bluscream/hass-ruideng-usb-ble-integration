@@ -669,11 +669,11 @@ async def test_rdusb_setup_clears_issue_from_direct_mode(hass: HomeAssistant) ->
 
 
 @pytest.mark.usefixtures("rdusb")
-async def test_entry_created_via_rdusb_has_no_direct_option(hass: HomeAssistant) -> None:
+async def test_entry_created_via_rdusb_offers_direct_option(hass: HomeAssistant) -> None:
     entry = _rdusb_entry()
     await _setup(hass, entry)
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["menu_options"] == ["settings"]
+    assert result["menu_options"] == ["settings", "use_direct"]
 
 
 async def test_oversized_page_is_rejected(hass: HomeAssistant, rdusb: RdUsbSim) -> None:

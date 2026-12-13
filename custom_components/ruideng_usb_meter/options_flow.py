@@ -6,33 +6,55 @@ and its history stay the same; the update listener reloads the entry with the ne
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 import probatio
+from homeassistant.components.usb import get_serial_by_id
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
-from homeassistant.const import CONF_ADDRESS
+from homeassistant.const import CONF_ADDRESS, CONF_PORT
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
 )
+from yarl import URL
 
 from .const import (
     CONF_ADAPTER,
+    CONF_CHANNEL,
     CONF_DIRECT_TRANSPORT,
     CONF_FAMILY,
+    CONF_MODEL,
     CONF_RDUSB_URL,
     CONF_RELEASE_RDUSB,
     CONF_SCAN_INTERVAL,
     CONF_TRANSPORT,
+    DEFAULT_CHANNEL,
     DEFAULT_RELEASE_RDUSB,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
+    Family,
     Transport,
 )
-from .flow_helpers import family_of, normalize_mac, normalize_rdusb_url, probe_rdusb
+from .flow_helpers import (
+    family_of,
+    normalize_mac,
+    normalize_rdusb_url,
+    probe_direct,
+    probe_rdusb,
+)
+from .protocol.tc import TcReading
+from .protocol.um import UmReading
+
+# Direct transports per meter family, the usual one first.
+DIRECT_TRANSPORTS: Final = {
+    Family.UM: (Transport.RFCOMM, Transport.SERIAL),
+    Family.TC66: (Transport.BLE, Transport.SERIAL),
+}
 
 
 class RdTechOptionsFlow(OptionsFlow):
@@ -44,7 +66,8 @@ class RdTechOptionsFlow(OptionsFlow):
         options = ["settings"]
         if data.get(CONF_TRANSPORT) != Transport.RDUSB:
             options.append("use_rdusb")
-        elif CONF_DIRECT_TRANSPORT in data:
+        else:
+            # Also for entries created via rd-usb: they pick a direct transport first.
             options.append("use_direct")
         return self.async_show_menu(step_id="init", menu_options=options)
 
@@ -154,11 +177,93 @@ class RdTechOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Go back to the direct connection this entry used before rd-usb."""
+        if CONF_DIRECT_TRANSPORT not in self.config_entry.data:
+            return await self.async_step_direct_setup()
         if user_input is not None:
             data = dict(self.config_entry.data)
             data[CONF_TRANSPORT] = data.pop(CONF_DIRECT_TRANSPORT)
             return self._switch(data)
         return self.async_show_form(step_id="use_direct")
+
+    async def async_step_direct_setup(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Connect an entry created via rd-usb directly: pick the transport, free, probe."""
+        data = self.config_entry.data
+        family = Family(data[CONF_FAMILY])
+        transports = DIRECT_TRANSPORTS[family]
+        errors: dict[str, str] = {}
+        placeholders = {"holder": ""}
+        if user_input is not None:
+            direct, error = await self._direct_data(user_input)
+            if direct is None:
+                errors[error] = "invalid_address" if error == CONF_ADDRESS else "invalid_port"
+            else:
+                probe = await probe_direct(self.hass, {**data, **direct})
+                reading = probe.reading
+                if reading is None:
+                    errors["base"] = probe.error
+                    placeholders.update(probe.placeholders)
+                elif isinstance(reading, TcReading) != (family is Family.TC66):
+                    errors["base"] = "rdusb_wrong_meter"
+                else:
+                    model = reading.model.name if isinstance(reading, UmReading) else reading.model
+                    new = {**data, **direct, CONF_MODEL: model or data[CONF_MODEL]}
+                    new.pop(CONF_DIRECT_TRANSPORT, None)
+                    return self._switch(new)
+        suggested = user_input or {
+            CONF_TRANSPORT: transports[0],
+            CONF_ADDRESS: data.get(CONF_ADDRESS) or await self._rdusb_meter_address() or "",
+            CONF_CHANNEL: DEFAULT_CHANNEL,
+        }
+        return self.async_show_form(
+            step_id="direct_setup",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(
+                    {
+                        probatio.Required(CONF_TRANSPORT): SelectSelector(
+                            SelectSelectorConfig(
+                                options=[t.value for t in transports],
+                                translation_key="direct_transport",
+                            )
+                        ),
+                        probatio.Optional(CONF_ADDRESS): str,
+                        probatio.Optional(CONF_CHANNEL): NumberSelector(
+                            NumberSelectorConfig(min=1, max=30, mode=NumberSelectorMode.BOX)
+                        ),
+                        probatio.Optional(CONF_PORT): str,
+                    }
+                ),
+                suggested,
+            ),
+            description_placeholders=placeholders,
+            errors=errors,
+        )
+
+    async def _direct_data(self, user_input: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+        """Return the direct transport fields from the form, or None and the faulty field."""
+        transport = Transport(user_input[CONF_TRANSPORT])
+        if transport is Transport.SERIAL:
+            port = str(user_input.get(CONF_PORT) or "").strip()
+            if not port:
+                return None, CONF_PORT
+            if self.config_entry.data[CONF_FAMILY] == Family.UM:
+                # As in the config flow: the by-id path survives the adapter moving ports.
+                port = await self.hass.async_add_executor_job(get_serial_by_id, port)
+            return {CONF_TRANSPORT: transport, CONF_PORT: port}, ""
+        address = normalize_mac(str(user_input.get(CONF_ADDRESS) or ""))
+        if address is None:
+            return None, CONF_ADDRESS
+        direct: dict[str, Any] = {CONF_TRANSPORT: transport, CONF_ADDRESS: address}
+        if transport is Transport.RFCOMM:
+            direct[CONF_CHANNEL] = int(user_input.get(CONF_CHANNEL) or DEFAULT_CHANNEL)
+        return direct, ""
+
+    async def _rdusb_meter_address(self) -> str | None:
+        """Return the MAC rd-usb is configured for, to prefill the form."""
+        url = self.config_entry.data.get(CONF_RDUSB_URL)
+        info = await probe_rdusb(self.hass, URL(str(url))) if url else None
+        return info.meter_address if info else None
 
     def _url_in_use(self, url: str) -> bool:
         """Whether another entry already reads through the rd-usb server at ``url``."""

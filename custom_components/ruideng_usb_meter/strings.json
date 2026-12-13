@@ -68,7 +68,8 @@
       "invalid_address": "Enter a Bluetooth address of six hexadecimal pairs separated by colons.",
       "no_devices_found": "The selected meter is no longer visible.",
       "invalid_url": "Enter an http:// or https:// address.",
-      "cannot_connect_rdusb": "No rd-usb server answered at this address."
+      "cannot_connect_rdusb": "No rd-usb server answered at this address.",
+      "held_by_rdusb": "The meter is held by rd-usb at {holder}, which did not release it. Disconnect it in rd-usb and try again."
     },
     "abort": {
       "already_configured": "This meter is already configured.",
@@ -83,7 +84,7 @@
         "menu_options": {
           "settings": "Poll interval",
           "use_rdusb": "Read through an rd-usb server instead",
-          "use_direct": "Switch back to the direct connection"
+          "use_direct": "Connect directly instead"
         }
       },
       "settings": {
@@ -107,6 +108,16 @@
       },
       "use_direct": {
         "description": "Connect to the meter directly again, with the settings it used before?"
+      },
+      "direct_setup": {
+        "title": "Connect directly",
+        "description": "Home Assistant closes rd-usb's session with the meter, checks that it answers directly and then switches this entry over. Entities keep their IDs and history. Fill in the Bluetooth address (Bluetooth) or the port (serial).",
+        "data": {
+          "transport": "Connection",
+          "address": "Bluetooth address",
+          "channel": "RFCOMM channel",
+          "port": "Serial port"
+        }
       }
     },
     "error": {
@@ -114,7 +125,10 @@
       "cannot_connect_rdusb": "No rd-usb server answered at this address.",
       "rdusb_wrong_meter": "This rd-usb server is configured for a different meter.",
       "rdusb_in_use": "Another entry already reads its meter through this rd-usb server.",
-      "invalid_address": "Enter a Bluetooth address of six hexadecimal pairs separated by colons."
+      "invalid_address": "Enter a Bluetooth address of six hexadecimal pairs separated by colons.",
+      "held_by_rdusb": "The meter is held by rd-usb at {holder}, which did not release it. Disconnect it in rd-usb and try again.",
+      "invalid_port": "Enter the serial port.",
+      "cannot_connect": "The meter did not answer. Check that it is powered, in range and not connected to another app."
     }
   },
   "selector": {
@@ -122,6 +136,13 @@
       "options": {
         "um": "UM24C / UM25C / UM34C",
         "tc66": "TC66 / TC66C"
+      }
+    },
+    "direct_transport": {
+      "options": {
+        "ble": "Bluetooth Low Energy",
+        "rfcomm": "Bluetooth classic",
+        "serial": "Serial port"
       }
     }
   },

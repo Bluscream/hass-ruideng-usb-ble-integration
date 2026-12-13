@@ -68,7 +68,8 @@
       "invalid_address": "Gib eine Bluetooth-Adresse aus sechs durch Doppelpunkte getrennten Hexadezimal-Paaren ein.",
       "no_devices_found": "Das gewählte Messgerät ist nicht mehr sichtbar.",
       "invalid_url": "Gib eine http://- oder https://-Adresse ein.",
-      "cannot_connect_rdusb": "Unter dieser Adresse antwortet kein rd-usb-Server."
+      "cannot_connect_rdusb": "Unter dieser Adresse antwortet kein rd-usb-Server.",
+      "held_by_rdusb": "Das Messgerät wird von rd-usb unter {holder} belegt und wurde nicht freigegeben. Trenne es in rd-usb und versuche es erneut."
     },
     "abort": {
       "already_configured": "Dieses Messgerät ist bereits eingerichtet.",
@@ -83,7 +84,7 @@
         "menu_options": {
           "settings": "Abfrageintervall",
           "use_rdusb": "Stattdessen über einen rd-usb-Server auslesen",
-          "use_direct": "Zurück zur direkten Verbindung"
+          "use_direct": "Stattdessen direkt verbinden"
         }
       },
       "settings": {
@@ -107,6 +108,16 @@
       },
       "use_direct": {
         "description": "Wieder direkt mit dem Messgerät verbinden, mit den vorherigen Einstellungen?"
+      },
+      "direct_setup": {
+        "title": "Direkt verbinden",
+        "description": "Home Assistant schließt die Sitzung von rd-usb mit dem Messgerät, prüft, ob es direkt antwortet, und stellt diesen Eintrag dann um. Entitäten behalten ihre IDs und ihren Verlauf. Gib die Bluetooth-Adresse (Bluetooth) oder den Port (seriell) an.",
+        "data": {
+          "transport": "Verbindung",
+          "address": "Bluetooth-Adresse",
+          "channel": "RFCOMM-Kanal",
+          "port": "Serieller Port"
+        }
       }
     },
     "error": {
@@ -114,7 +125,10 @@
       "cannot_connect_rdusb": "Unter dieser Adresse antwortet kein rd-usb-Server.",
       "rdusb_wrong_meter": "Dieser rd-usb-Server ist für ein anderes Messgerät eingerichtet.",
       "rdusb_in_use": "Ein anderer Eintrag liest sein Messgerät bereits über diesen rd-usb-Server.",
-      "invalid_address": "Gib eine Bluetooth-Adresse aus sechs durch Doppelpunkte getrennten Hexadezimal-Paaren ein."
+      "invalid_address": "Gib eine Bluetooth-Adresse aus sechs durch Doppelpunkte getrennten Hexadezimal-Paaren ein.",
+      "held_by_rdusb": "Das Messgerät wird von rd-usb unter {holder} belegt und wurde nicht freigegeben. Trenne es in rd-usb und versuche es erneut.",
+      "invalid_port": "Gib den seriellen Port an.",
+      "cannot_connect": "Das Messgerät antwortet nicht. Prüfe, ob es Strom hat, in Reichweite ist und nicht mit einer anderen App verbunden ist."
     }
   },
   "selector": {
@@ -122,6 +136,13 @@
       "options": {
         "um": "UM24C / UM25C / UM34C",
         "tc66": "TC66 / TC66C"
+      }
+    },
+    "direct_transport": {
+      "options": {
+        "ble": "Bluetooth Low Energy",
+        "rfcomm": "Bluetooth Classic",
+        "serial": "Serieller Port"
       }
     }
   },
