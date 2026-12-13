@@ -75,7 +75,8 @@
       "already_configured": "This meter is already configured.",
       "no_devices_found": "No TC66C is visible to any Bluetooth adapter or proxy.",
       "not_supported": "This Bluetooth device is not a supported meter.",
-      "already_in_progress": "Setup of this meter is already in progress."
+      "already_in_progress": "Setup of this meter is already in progress.",
+      "cannot_connect_rdusb": "The rd-usb server is not reachable from Home Assistant at the address it announced."
     }
   },
   "options": {

@@ -45,6 +45,20 @@ def normalize_mac(text: str) -> str | None:
     return address if MAC_PATTERN.match(address) else None
 
 
+_MAC_IN_TEXT = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f])")
+
+
+def meter_macs(value: object) -> set[str]:
+    """Return the MACs in a discovery ``meters`` field (a list or a comma-separated string).
+
+    Entries may carry more than the MAC (e.g. ``UM34C@00:16:A6:00:1C:E3``); only MACs count.
+    """
+    items = value if isinstance(value, list | tuple) else [value or ""]
+    return {
+        mac.upper().replace("-", ":") for item in items for mac in _MAC_IN_TEXT.findall(str(item))
+    }
+
+
 INGRESS_PATH = re.compile(r"^/api/hassio_ingress/([^/]+)/")
 
 

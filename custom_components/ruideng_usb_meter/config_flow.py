@@ -47,6 +47,8 @@ from .const import (
     Transport,
 )
 from .flow_helpers import (
+    MAC_PATTERN,
+    meter_macs,
     normalize_mac,
     normalize_rdusb_url,
     probe_direct,
@@ -340,9 +342,14 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             port=discovery_info.port,
             path=path,
         )
-        name = discovery_info.hostname.rstrip(".")
+        hostname = discovery_info.hostname.rstrip(".")
+        # The identity stays the host; the card shows the service instance ("rd-usb on nas").
+        instance = discovery_info.name.removesuffix(f".{discovery_info.type}").strip(".")
         return await self._async_discovered_rdusb(
-            url, rdusb_unique_id(name, discovery_info.port, path), name
+            url,
+            rdusb_unique_id(hostname, discovery_info.port, path),
+            instance or hostname,
+            meter_macs(properties.get("meters")),
         )
 
     async def async_step_hassio(self, discovery_info: HassioServiceInfo) -> ConfigFlowResult:
@@ -353,11 +360,21 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         path = _url_path(config.get("path"))
         url = URL.build(scheme="http", host=host, port=port, path=path)
         return await self._async_discovered_rdusb(
-            url, rdusb_unique_id(host, port, path), discovery_info.name
+            url,
+            rdusb_unique_id(host, port, path),
+            discovery_info.name,
+            meter_macs(config.get("meters")),
+            probe=True,
         )
 
     async def _async_discovered_rdusb(
-        self, url: URL, unique_id: str, name: str
+        self,
+        url: URL,
+        unique_id: str,
+        name: str,
+        meters: set[str],
+        *,
+        probe: bool = False,
     ) -> ConfigFlowResult:
         await self.async_set_unique_id(unique_id)
         # Discovery may only move an entry it created itself, and only its host and port:
@@ -371,6 +388,13 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         await async_remember_server(self.hass, str(url))
         self._abort_if_unique_id_configured(updates=updates, reload_on_update=False)
         self._async_abort_entries_match({CONF_RDUSB_URL: str(url)})
+        # Nothing to add when every meter the server announces is already set up.
+        if meters and meters <= self._configured_macs():
+            return self.async_abort(reason="already_configured")
+        # The add-on's announced URL must work from Home Assistant itself: an ingress path
+        # answered 403 live, because ingress only admits the Supervisor's proxy.
+        if probe and await probe_rdusb(self.hass, url) is None:
+            return self.async_abort(reason="cannot_connect_rdusb")
         self._rdusb_url = url
         self.context["title_placeholders"] = {"name": name}
         return await self.async_step_rdusb_confirm()
@@ -435,6 +459,15 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
                 **({CONF_ADDRESS: self._rdusb_address} if self._rdusb_address else {}),
             },
         )
+
+    def _configured_macs(self) -> set[str]:
+        """Return the MACs of every meter an entry reads, by any transport."""
+        return {
+            str(value).upper()
+            for entry in self._async_current_entries(include_ignore=False)
+            for value in (entry.unique_id, entry.data.get(CONF_ADDRESS))
+            if value and MAC_PATTERN.match(str(value).upper())
+        }
 
     def _abort_if_meter_configured(self, address: str) -> None:
         """Abort when any entry, direct or via rd-usb, already reads the meter at ``address``."""

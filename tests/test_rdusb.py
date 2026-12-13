@@ -15,7 +15,7 @@ from homeassistant.config_entries import (
     SOURCE_ZEROCONF,
     ConfigEntryState,
 )
-from homeassistant.const import CONF_PORT, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.const import CONF_ADDRESS, CONF_PORT, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
@@ -370,6 +370,87 @@ async def test_hassio_discovery(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["result"].unique_id == "rdusb_a0d7b954-rd-usb:5000"
     assert result["data"][CONF_RDUSB_URL] == "http://a0d7b954-rd-usb:5000/"
+
+
+async def test_zeroconf_title_is_service_instance_name(
+    hass: HomeAssistant, rdusb: RdUsbSim
+) -> None:
+    rdusb.serve(url="http://192.0.2.11:5010/")
+    info = _zeroconf({})
+    info.name = "rd-usb on nas._rd-usb._tcp.local."
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=info
+    )
+    assert result["step_id"] == "rdusb_confirm"
+    flow = hass.config_entries.flow.async_get(result["flow_id"])
+    assert flow["context"]["title_placeholders"] == {"name": "rd-usb on nas"}
+    # The identity is still the host.
+    assert flow["context"]["unique_id"] == "rdusb_nas.local:5010"
+
+
+MAC = "00:16:A6:00:1C:E3"
+
+
+@pytest.mark.parametrize(
+    ("meters", "offered"),
+    [
+        (f"UM34C@{MAC.lower()}", False),
+        (f"{MAC},AA:BB:CC:DD:EE:FF", True),
+        ("", True),
+    ],
+)
+async def test_zeroconf_skips_server_whose_meters_are_configured(
+    hass: HomeAssistant, rdusb: RdUsbSim, meters: str, *, offered: bool
+) -> None:
+    rdusb.serve(url="http://192.0.2.11:5010/")
+    MockConfigEntry(domain=DOMAIN, unique_id=MAC, data={CONF_ADDRESS: MAC}).add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf({"meters": meters})
+    )
+    if offered:
+        assert result["step_id"] == "rdusb_confirm"
+    else:
+        assert result["reason"] == "already_configured"
+
+
+async def test_hassio_skips_addon_whose_meters_are_configured(
+    hass: HomeAssistant, rdusb: RdUsbSim
+) -> None:
+    rdusb.serve(url="http://a0d7b954-rd-usb:5000/")
+    MockConfigEntry(domain=DOMAIN, unique_id="rdusb_x:1", data={CONF_ADDRESS: MAC}).add_to_hass(
+        hass
+    )
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_HASSIO},
+        data=HassioServiceInfo(
+            config={"host": "a0d7b954-rd-usb", "port": 5000, "meters": [MAC]},
+            name="RD-USB",
+            slug="a0d7b954_rd-usb",
+            uuid="0123456789abcdef",
+        ),
+    )
+    assert result["reason"] == "already_configured"
+
+
+async def test_hassio_aborts_when_addon_url_is_refused(
+    hass: HomeAssistant, rdusb: RdUsbSim
+) -> None:
+    # Live: the add-on announced its ingress path, which answers 403 to Home Assistant itself.
+    rdusb.http.clear_requests()
+    rdusb.http.get(f"http://local-rd-usb:45010{INGRESS}", status=403)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_HASSIO},
+        data=HassioServiceInfo(
+            config={"host": "local-rd-usb", "port": 45010, "path": INGRESS},
+            name="RD-USB (RuiDeng USB meters)",
+            slug="local_rd-usb",
+            uuid="0123456789abcdef",
+        ),
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect_rdusb"
 
 
 async def test_discovered_server_gone_before_confirm(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
