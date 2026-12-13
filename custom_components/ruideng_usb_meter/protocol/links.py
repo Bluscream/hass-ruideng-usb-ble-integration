@@ -3,8 +3,6 @@
 Every method here blocks; callers run them in an executor thread.
 """
 
-from __future__ import annotations
-
 import errno
 import logging
 import socket

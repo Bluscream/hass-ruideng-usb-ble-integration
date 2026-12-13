@@ -1,7 +1,5 @@
 """Meter clients against scripted links and BLE clients."""
 
-from __future__ import annotations
-
 import asyncio
 import gc
 import threading

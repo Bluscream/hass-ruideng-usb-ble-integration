@@ -1,7 +1,5 @@
 """rd-usb page and payload parsing, against a recorded start page and rd-usb's update format."""
 
-from __future__ import annotations
-
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager

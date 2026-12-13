@@ -1,7 +1,5 @@
 """Repository-wide checks: size limits, translations and manifest consistency."""
 
-from __future__ import annotations
-
 import ast
 import json
 from pathlib import Path

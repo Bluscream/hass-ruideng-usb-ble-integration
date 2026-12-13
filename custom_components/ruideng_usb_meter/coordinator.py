@@ -1,7 +1,5 @@
 """Meter construction, polling coordinator and runtime data."""
 
-from __future__ import annotations
-
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -11,7 +9,7 @@ from typing import Protocol
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ADDRESS, CONF_PORT
+from homeassistant.const import CONF_ADDRESS, CONF_MODEL, CONF_PORT, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -22,14 +20,13 @@ from .const import (
     CONF_ADAPTER,
     CONF_CHANNEL,
     CONF_FAMILY,
-    CONF_MODEL,
     CONF_RDUSB_URL,
-    CONF_SCAN_INTERVAL,
     CONF_TRANSPORT,
     DEFAULT_CHANNEL,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     RDUSB_MIN_STALE_AFTER,
+    RDUSB_STALE_POLLS,
     TC_BAUDRATE,
     UM_BAUDRATE,
     Family,
@@ -177,7 +174,7 @@ def build_rdusb_client(
 
 def build_rdusb_runtime(hass: HomeAssistant, entry: ConfigEntry) -> RdUsbRuntime:
     """Create the client and a coordinator that refreshes on every pushed update."""
-    stale_after = max(RDUSB_MIN_STALE_AFTER, 5.0 * scan_interval(entry))
+    stale_after = max(RDUSB_MIN_STALE_AFTER, RDUSB_STALE_POLLS * scan_interval(entry))
     client = build_rdusb_client(
         hass, str(entry.data[CONF_RDUSB_URL]), stale_after, str(entry.data.get(CONF_MODEL, ""))
     )
@@ -210,7 +207,9 @@ def build_meter(
         channel = data.get(CONF_CHANNEL, DEFAULT_CHANNEL)
         adapter = (options or {}).get(CONF_ADAPTER)
         link = RfcommLink(
-            str(data[CONF_ADDRESS]), int(str(channel)), str(adapter) if adapter else None
+            str(data[CONF_ADDRESS]),
+            int(channel) if isinstance(channel, int | float | str) else DEFAULT_CHANNEL,
+            str(adapter) if adapter else None,
         )
     elif transport is Transport.SERIAL:
         baudrate = UM_BAUDRATE if family is Family.UM else TC_BAUDRATE

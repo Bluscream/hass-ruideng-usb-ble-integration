@@ -5,8 +5,6 @@ rd-usb (kolinger/rd-usb, ``interfaces/um.py``, GPL-3.0), the sigrok ``rdtech-um`
 sigrok wiki page "RDTech UM series".
 """
 
-from __future__ import annotations
-
 import struct
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum

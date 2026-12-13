@@ -1,7 +1,5 @@
 """TC66 response decryption, validation and decoding."""
 
-from __future__ import annotations
-
 import pytest
 
 from custom_components.ruideng_usb_meter.protocol import tc

@@ -1,7 +1,5 @@
 """Shared fixtures: every link the integration opens is a scripted FakeLink."""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from dataclasses import dataclass, field
 from typing import Any

@@ -7,7 +7,8 @@ cd /src
 if [[ ! -x /venv/bin/python ]]; then
   python -m venv /venv
 fi
-# Bump when requirements_test.txt changes so the cached venv is rebuilt.
+# The venv is cached in a volume; it is reinstalled whenever requirements_test.txt changes
+# (its hash is kept next to it).
 stamp=/venv/.requirements.sha
 if ! sha256sum --check --status "$stamp" 2>/dev/null; then
   /venv/bin/pip install --quiet --disable-pip-version-check -r requirements_test.txt

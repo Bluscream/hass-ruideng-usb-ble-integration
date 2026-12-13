@@ -9,8 +9,6 @@ newly connected client, so the start page is read for it, together with the conf
 type, session name, rate and URL prefix.
 """
 
-from __future__ import annotations
-
 import html
 import json
 import logging

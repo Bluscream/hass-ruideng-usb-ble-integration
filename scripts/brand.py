@@ -5,8 +5,6 @@ Reproducible: run from the repo root with
 The SVGs are generated here so icon, logo and banner share one drawing.
 """
 
-from __future__ import annotations
-
 import sys
 from pathlib import Path
 

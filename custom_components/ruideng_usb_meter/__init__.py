@@ -1,7 +1,5 @@
 """RuiDeng/RDTech USB power meters (UM24C, UM25C, UM34C, TC66, TC66C)."""
 
-from __future__ import annotations
-
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady

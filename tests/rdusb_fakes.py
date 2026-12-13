@@ -1,7 +1,5 @@
 """A stand-in for socketio.AsyncClient and payload builders in rd-usb's own format."""
 
-from __future__ import annotations
-
 import inspect
 import json
 from collections.abc import Callable

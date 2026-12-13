@@ -1,12 +1,10 @@
 """Options step direct_setup (entries created via rd-usb going direct) and server identity."""
 
-from __future__ import annotations
-
 from typing import Any
 from unittest.mock import patch
 
 import pytest
-from homeassistant.const import CONF_ADDRESS, CONF_PORT
+from homeassistant.const import CONF_ADDRESS, CONF_MODEL, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -16,7 +14,6 @@ from custom_components.ruideng_usb_meter.const import (
     CONF_ADAPTER,
     CONF_CHANNEL,
     CONF_FAMILY,
-    CONF_MODEL,
     CONF_RDUSB_URL,
     CONF_TRANSPORT,
     DOMAIN,

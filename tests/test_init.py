@@ -1,7 +1,5 @@
 """Setup, entities, commands, availability and unload."""
 
-from __future__ import annotations
-
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -9,6 +7,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     CONF_ADDRESS,
+    CONF_MODEL,
     CONF_PORT,
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
@@ -21,7 +20,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 
 from custom_components.ruideng_usb_meter.const import (
     CONF_FAMILY,
-    CONF_MODEL,
     CONF_TRANSPORT,
     DOMAIN,
     Family,

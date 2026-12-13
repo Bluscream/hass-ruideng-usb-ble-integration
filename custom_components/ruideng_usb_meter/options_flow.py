@@ -4,8 +4,6 @@ Switching changes only the entry's data. The entry, its unique ID and therefore 
 and its history stay the same; the update listener reloads the entry with the new transport.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from typing import Any, Final
@@ -13,7 +11,7 @@ from typing import Any, Final
 import probatio
 from homeassistant.components.usb import get_serial_by_id
 from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult, OptionsFlow
-from homeassistant.const import CONF_ADDRESS, CONF_PORT
+from homeassistant.const import CONF_ADDRESS, CONF_MODEL, CONF_PORT, CONF_SCAN_INTERVAL
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -28,10 +26,8 @@ from .const import (
     CONF_CHANNEL,
     CONF_DIRECT_TRANSPORT,
     CONF_FAMILY,
-    CONF_MODEL,
     CONF_RDUSB_URL,
     CONF_RELEASE_RDUSB,
-    CONF_SCAN_INTERVAL,
     CONF_TRANSPORT,
     DEFAULT_CHANNEL,
     DEFAULT_RELEASE_RDUSB,

@@ -1,7 +1,5 @@
 """Scripted stand-ins for the transport boundary: a byte-stream link and a BLE client."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass, field
 

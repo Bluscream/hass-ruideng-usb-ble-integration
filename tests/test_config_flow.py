@@ -1,11 +1,10 @@
 """Config and options flows."""
 
-from __future__ import annotations
-
 from unittest.mock import patch
 
+import pytest
 from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER
-from homeassistant.const import CONF_ADDRESS, CONF_PORT
+from homeassistant.const import CONF_ADDRESS, CONF_MODEL, CONF_PORT, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -14,9 +13,7 @@ from custom_components.ruideng_usb_meter.const import (
     CONF_ADAPTER,
     CONF_CHANNEL,
     CONF_FAMILY,
-    CONF_MODEL,
     CONF_RELEASE_RDUSB,
-    CONF_SCAN_INTERVAL,
     CONF_TRANSPORT,
     DOMAIN,
     Family,
@@ -80,6 +77,25 @@ async def test_serial_tc66_keyed_by_serial_number(hass: HomeAssistant, sim: Mete
     assert result["reason"] == "already_configured"
     assert hass.config_entries.async_entries(DOMAIN)[0].data[CONF_PORT] == "/dev/ttyACM0"
     assert sim.writes[0] == b"getva"
+
+
+@pytest.mark.parametrize("family", [Family.UM, Family.TC66])
+async def test_serial_port_in_use_aborts_before_probe(
+    hass: HomeAssistant, sim: MeterSim, family: Family
+) -> None:
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="serial_/dev/ttyUSB0",
+        data={CONF_TRANSPORT: Transport.SERIAL, CONF_PORT: "/dev/ttyUSB0"},
+    ).add_to_hass(hass)
+    flow_id = await _start(hass, "serial")
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_PORT: "/dev/ttyUSB0", CONF_FAMILY: family}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    # The existing entry's port was never touched.
+    assert sim.links == []
 
 
 async def test_serial_cannot_connect(hass: HomeAssistant, sim: MeterSim) -> None:

@@ -1,7 +1,5 @@
 """Start and stop rd-usb's measurement from Home Assistant."""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import time

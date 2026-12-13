@@ -1,7 +1,5 @@
 """Exceptions raised by the RDTech protocol and transport layers."""
 
-from __future__ import annotations
-
 
 class RdTechError(Exception):
     """Base class for every error raised by this package."""

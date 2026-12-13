@@ -1,7 +1,5 @@
 """Config and options flows."""
 
-from __future__ import annotations
-
 import logging
 from fnmatch import fnmatch
 from typing import Any
@@ -17,7 +15,7 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
 )
-from homeassistant.const import CONF_ADDRESS, CONF_PORT
+from homeassistant.const import CONF_ADDRESS, CONF_MODEL, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.selector import (
@@ -37,7 +35,6 @@ from yarl import URL
 from .const import (
     CONF_CHANNEL,
     CONF_FAMILY,
-    CONF_MODEL,
     CONF_RDUSB_URL,
     CONF_TRANSPORT,
     DEFAULT_CHANNEL,
@@ -256,6 +253,16 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_FAMILY: family,
                 CONF_PORT: str(user_input[CONF_PORT]).strip(),
             }
+            # Check for an existing entry before probing: its own exclusive lock on the port
+            # would make the probe fail with a misleading "cannot connect".
+            self._async_abort_entries_match({CONF_PORT: data[CONF_PORT]})
+            if family is Family.UM:
+                # UM entries are keyed by the by-id path, known without talking to the meter.
+                port = await self.hass.async_add_executor_job(get_serial_by_id, data[CONF_PORT])
+                data[CONF_PORT] = port
+                await self.async_set_unique_id(f"serial_{port}", raise_on_progress=False)
+                self._abort_if_unique_id_configured()
+                self._async_abort_entries_match({CONF_PORT: port})
             reading = await self._probe(data, errors)
             if reading is not None:
                 return await self._create_serial_entry(data, reading)

@@ -1,7 +1,5 @@
 """Data group selection on the UM25C and UM34C."""
 
-from __future__ import annotations
-
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback

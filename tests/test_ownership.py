@@ -1,7 +1,5 @@
 """One path per meter: rd-usb sessions are closed before a direct connect, duplicates rejected."""
 
-from __future__ import annotations
-
 import asyncio
 import errno
 import logging
@@ -13,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER, ConfigEntryState
-from homeassistant.const import CONF_ADDRESS, EVENT_HOMEASSISTANT_FINAL_WRITE
+from homeassistant.const import CONF_ADDRESS, CONF_MODEL, EVENT_HOMEASSISTANT_FINAL_WRITE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
@@ -24,7 +22,6 @@ from custom_components.ruideng_usb_meter import ownership
 from custom_components.ruideng_usb_meter.const import (
     CONF_CHANNEL,
     CONF_FAMILY,
-    CONF_MODEL,
     CONF_RDUSB_URL,
     CONF_RELEASE_RDUSB,
     CONF_TRANSPORT,

@@ -1,7 +1,5 @@
 """Brightness, screen timeout and recording threshold of the UM-series meters."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
 

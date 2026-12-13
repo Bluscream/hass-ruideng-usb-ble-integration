@@ -7,8 +7,6 @@ little-endian u32. Offsets follow rd-usb (kolinger/rd-usb, ``interfaces/tc.py``,
 sigrok ``rdtech-tc`` driver.
 """
 
-from __future__ import annotations
-
 import struct
 from dataclasses import dataclass
 from enum import StrEnum

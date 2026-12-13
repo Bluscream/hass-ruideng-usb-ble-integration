@@ -6,10 +6,11 @@ repos:
       - id: ruff-format
   - repo: local
     hooks:
-      # mypy runs from the project venv so it sees Home Assistant's own types.
+      # mypy must see Home Assistant's own types: run pre-commit from an activated venv with
+      # requirements_test.txt installed (or use scripts/gate.sh, which runs everything).
       - id: mypy
         name: mypy
-        entry: .venv/bin/mypy custom_components tests
+        entry: python -m mypy custom_components tests
         language: system
         pass_filenames: false
         types: [python]

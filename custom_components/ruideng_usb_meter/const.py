@@ -1,7 +1,5 @@
 """Constants for the RDTech USB meter integration."""
 
-from __future__ import annotations
-
 from enum import StrEnum
 from typing import Final
 
@@ -11,8 +9,6 @@ MANUFACTURER: Final = "RuiDeng (RDTech)"
 CONF_TRANSPORT: Final = "transport"
 CONF_FAMILY: Final = "family"
 CONF_CHANNEL: Final = "channel"
-CONF_MODEL: Final = "model"
-CONF_SCAN_INTERVAL: Final = "scan_interval"
 # Local Bluetooth adapter address an RFCOMM link binds to (option; empty = kernel's choice).
 CONF_ADAPTER: Final = "adapter"
 # Close an rd-usb session holding the meter before connecting to it directly.
@@ -33,6 +29,8 @@ CONF_DIRECT_TRANSPORT: Final = "direct_transport"
 RDUSB_SESSION_NAME: Final = "Home Assistant"
 # rd-usb pushes at its own rate; data older than this marks the entities unavailable.
 RDUSB_MIN_STALE_AFTER: Final = 30.0
+# ... or after this many poll intervals without data, whichever is longer.
+RDUSB_STALE_POLLS: Final = 5
 RDUSB_SERVICE_TYPE: Final = "_rd-usb._tcp.local."
 
 

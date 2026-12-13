@@ -1,7 +1,5 @@
 """rd-usb transport: flows, discovery, pushed updates, the connect switch and transport switching."""
 
-from __future__ import annotations
-
 from ipaddress import ip_address
 from unittest.mock import ANY, patch
 
@@ -12,7 +10,7 @@ from homeassistant.config_entries import (
     SOURCE_ZEROCONF,
     ConfigEntryState,
 )
-from homeassistant.const import CONF_ADDRESS, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.const import CONF_ADDRESS, CONF_MODEL, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
@@ -26,7 +24,6 @@ from yarl import URL
 
 from custom_components.ruideng_usb_meter.const import (
     CONF_FAMILY,
-    CONF_MODEL,
     CONF_RDUSB_URL,
     CONF_TRANSPORT,
     DOMAIN,
@@ -308,20 +305,12 @@ async def test_zeroconf_skips_server_used_by_switched_entry(hass: HomeAssistant)
     assert result["reason"] == "already_configured"
 
 
-@pytest.mark.parametrize(
-    ("properties", "service_type", "reason"),
-    [
-        ({}, "_http._tcp.local.", "not_supported"),
-    ],
-)
-async def test_zeroconf_rejects(
-    hass: HomeAssistant, properties: dict[str, str], service_type: str, reason: str
-) -> None:
+async def test_zeroconf_rejects_generic_http_without_txt(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf(properties, service_type)
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf({}, "_http._tcp.local.")
     )
     assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == reason
+    assert result["reason"] == "not_supported"
 
 
 async def test_zeroconf_generic_http_with_txt(hass: HomeAssistant, rdusb: RdUsbSim) -> None:

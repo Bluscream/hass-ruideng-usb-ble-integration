@@ -1,7 +1,5 @@
 """rd-usb transport switching: hand-over, hand-back, registry and rollback."""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from typing import Any
 from unittest.mock import ANY, patch
@@ -10,7 +8,7 @@ import pytest
 from homeassistant.config_entries import (
     ConfigEntryState,
 )
-from homeassistant.const import CONF_ADDRESS, CONF_PORT, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.const import CONF_ADDRESS, CONF_MODEL, CONF_PORT, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
@@ -21,7 +19,6 @@ from custom_components.ruideng_usb_meter.const import (
     CONF_CHANNEL,
     CONF_DIRECT_TRANSPORT,
     CONF_FAMILY,
-    CONF_MODEL,
     CONF_RDUSB_URL,
     CONF_RELEASE_RDUSB,
     CONF_TRANSPORT,

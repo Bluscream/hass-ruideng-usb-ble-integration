@@ -10,8 +10,6 @@ After setup, failed polls only look for a holder and raise the repair issue: som
 rd-usb on purpose keeps it until the entry is reloaded.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import time
@@ -170,7 +168,8 @@ async def async_release_server(hass: HomeAssistant, url: str) -> None:
     """
     client = build_rdusb_client(hass, url)
     try:
-        info = await asyncio.wait_for(client.fetch_info(), QUERY_BUDGET)
+        async with asyncio.timeout(QUERY_BUDGET):
+            info = await client.fetch_info()
     except (RdTechError, TimeoutError) as err:
         _LOGGER.info("rd-usb at %s is unreachable: %s", redact_url(url), str(err) or "timed out")
         return
@@ -219,7 +218,7 @@ async def _async_holders(
     urls = sorted(servers.urls | _entry_servers(hass))
     clients = [build_rdusb_client(hass, url) for url in urls]
     results = await asyncio.gather(
-        *(asyncio.wait_for(client.fetch_info(), QUERY_BUDGET) for client in clients),
+        *(_fetch_within_budget(client) for client in clients),
         return_exceptions=True,
     )
     holders: list[tuple[str, RdUsbClient]] = []
@@ -233,6 +232,11 @@ async def _async_holders(
         elif isinstance(result, BaseException):
             raise result
     return holders
+
+
+async def _fetch_within_budget(client: RdUsbClient) -> RdUsbServerInfo:
+    async with asyncio.timeout(QUERY_BUDGET):
+        return await client.fetch_info()
 
 
 def _unreachable(hass: HomeAssistant, servers: _Servers, url: str, err: BaseException) -> None:

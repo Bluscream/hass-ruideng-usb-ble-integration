@@ -1,7 +1,5 @@
 """Async meter clients built on the blocking links and on bleak for the TC66C BLE interface."""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import time
@@ -47,7 +45,7 @@ class _StreamMeter:
 
     async def _run[T](self, job: Callable[[], T]) -> T:
         async with self._lock:
-            worker = asyncio.ensure_future(asyncio.to_thread(self._with_link, job))
+            worker = asyncio.create_task(asyncio.to_thread(self._with_link, job))
             try:
                 return await asyncio.shield(worker)
             except asyncio.CancelledError:
@@ -57,6 +55,8 @@ class _StreamMeter:
                 if not worker.cancelled() and (error := worker.exception()) is not None:
                     # Retrieved so asyncio does not log "exception was never retrieved".
                     _LOGGER.debug("Exchange cancelled; the worker then failed: %s", error)
+                # The exchange stopped half way; start the next one on a fresh link.
+                await asyncio.shield(asyncio.to_thread(self._link.close))
                 raise
             except TransportError:
                 await asyncio.to_thread(self._link.close)
@@ -92,19 +92,21 @@ class UmMeter(_StreamMeter):
         self._link.write(UmCommand.REQUEST_DATA)
         buffer = bytearray()
         deadline = time.monotonic() + UM_RESPONSE_TIMEOUT
-        while time.monotonic() < deadline:
-            buffer += self._link.read(FRAME_LENGTH)
+        while True:
+            # Scan what is already held before blocking on the link for more.
             start = find_frame_start(buffer)
+            if start >= 0 and len(buffer) - start >= FRAME_LENGTH:
+                try:
+                    return parse_frame(buffer[start : start + FRAME_LENGTH])
+                except FrameError as err:
+                    _LOGGER.debug("Skipping a corrupted UM frame: %s", err)
+                    del buffer[: start + 1]
+                    continue
+            if time.monotonic() >= deadline:
+                break
             if start < 0:
                 del buffer[:-1]
-                continue
-            if len(buffer) - start < FRAME_LENGTH:
-                continue
-            try:
-                return parse_frame(buffer[start : start + FRAME_LENGTH])
-            except FrameError as err:
-                _LOGGER.debug("Skipping a corrupted UM frame: %s", err)
-                del buffer[: start + 1]
+            buffer += self._link.read(FRAME_LENGTH)
         msg = f"No complete UM frame within {UM_RESPONSE_TIMEOUT:.0f} s ({len(buffer)} bytes received)"
         raise TransportError(msg)
 

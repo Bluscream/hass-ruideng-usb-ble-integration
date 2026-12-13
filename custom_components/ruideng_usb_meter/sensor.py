@@ -1,7 +1,5 @@
 """Sensors for every value the meters report."""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -12,6 +10,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    CONF_MODEL,
     EntityCategory,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
@@ -24,7 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .const import CONF_MODEL, Family
+from .const import Family
 from .coordinator import RdTechConfigEntry, RdTechCoordinator, Reading, TcRuntime, UmRuntime
 from .entity import RdTechEntity
 from .protocol.rdusb import RdUsbReading

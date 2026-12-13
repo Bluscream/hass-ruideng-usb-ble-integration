@@ -1,7 +1,5 @@
 """The blocking links, exercised through pyserial's loopback port and a stubbed socket module."""
 
-from __future__ import annotations
-
 import socket
 from collections.abc import Generator
 

@@ -1,7 +1,5 @@
 """Builders for synthesized meter frames, laid out exactly as the protocol modules decode them."""
 
-from __future__ import annotations
-
 import struct
 from dataclasses import dataclass, field
 
