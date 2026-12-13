@@ -5,9 +5,12 @@ from __future__ import annotations
 import asyncio
 import gc
 import threading
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
 
 from custom_components.ruideng_usb_meter.protocol import meters
 from custom_components.ruideng_usb_meter.protocol.errors import TransportError
@@ -285,3 +288,44 @@ async def test_cancelled_exchange_retrieves_worker_error() -> None:
     gc.collect()
     await asyncio.sleep(0)
     assert unhandled == []
+
+
+async def test_tc_ble_write_failure_drops_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = ble_client(*TC_BLE_CHARACTERISTICS[1], ["write"], tc_response())
+    first.write_error = BleakError("GATT write failed")
+    second = ble_client(*TC_BLE_CHARACTERISTICS[1], ["write"], tc_response())
+    calls = _patch_connect(monkeypatch, [first, second])
+    meter = TcBleMeter(lambda: DEVICE, "TC66C")
+    with pytest.raises(TransportError, match="BLE write to TC66C failed"):
+        await meter.read()
+    assert first.disconnects == 1
+    # The next poll starts over with a fresh connection.
+    assert (await meter.read()).voltage == pytest.approx(5.1234)
+    assert len(calls) == 2
+
+
+async def test_tc_ble_disconnect_callback_forgets_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = ble_client(*TC_BLE_CHARACTERISTICS[1], ["write"], tc_response())
+    second = ble_client(*TC_BLE_CHARACTERISTICS[1], ["write"], tc_response())
+    callbacks: list[Callable[[object], None]] = []
+    clients = [first, second]
+
+    async def establish(*_args: object, **kwargs: Any) -> FakeBleClient:  # noqa: ANN401 - bleak-retry-connector kwargs.
+        callbacks.append(kwargs["disconnected_callback"])
+        return clients[len(callbacks) - 1]
+
+    async def close_stale(_address: str) -> None:
+        pass
+
+    monkeypatch.setattr(meters, "establish_connection", establish)
+    monkeypatch.setattr(meters, "close_stale_connections_by_address", close_stale)
+    meter = TcBleMeter(lambda: DEVICE, "TC66C")
+    await meter.read()
+    # A callback for some other client is ignored.
+    callbacks[0](second)
+    await meter.read()
+    assert len(callbacks) == 1
+    # BlueZ reports our client gone, although bleak still says connected.
+    callbacks[0](first)
+    await meter.read()
+    assert len(callbacks) == 2

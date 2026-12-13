@@ -692,3 +692,24 @@ async def test_refuses_open_without_any_model(hass: HomeAssistant, rdusb: RdUsbS
     await client.start()
     with pytest.raises(RdTechError, match="no meter type"):
         await client.open_meter("Home Assistant")
+
+
+async def test_socket_reconnect_refreshes_status_from_page(
+    hass: HomeAssistant, rdusb: RdUsbSim, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = RdUsbClient(URL(BASE), async_get_clientsession(hass), stale_after=30)
+    notified: list[RdUsbStatus] = []
+    client.add_listener(lambda: notified.append(client.status))
+    await client.start()
+    assert notified == [RdUsbStatus.CONNECTED]
+    # Status events sent while the socket was down are lost; the page has the truth.
+    rdusb.serve(status="Disconnected")
+    await rdusb.sockets.last.fire("connect")
+    assert client.status is RdUsbStatus.DISCONNECTED
+    assert notified[-1] is RdUsbStatus.DISCONNECTED
+    # An unreachable page on reconnect is logged, and listeners still hear about it.
+    rdusb.http.clear_requests()
+    rdusb.http.get(BASE, status=502)
+    await rdusb.sockets.last.fire("connect")
+    assert "Could not refresh rd-usb status after reconnecting" in caplog.text
+    assert len(notified) == 3

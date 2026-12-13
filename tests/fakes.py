@@ -88,6 +88,7 @@ class FakeBleClient:
     disconnects: int = 0
     subscribe_error: BaseException | None = None
     disconnect_error: BaseException | None = None
+    write_error: BaseException | None = None
 
     async def start_notify(self, char: FakeCharacteristic, callback: NotifyCallback) -> None:
         if self.subscribe_error is not None:
@@ -97,6 +98,8 @@ class FakeBleClient:
 
     async def write_gatt_char(self, uuid: str, data: bytes, *, response: bool) -> None:
         self.writes.append((uuid, data, response))
+        if self.write_error is not None:
+            raise self.write_error
         if data == b"bgetva\r\n" and self.response is not None:
             assert self.callback is not None
             assert self.notify_char is not None

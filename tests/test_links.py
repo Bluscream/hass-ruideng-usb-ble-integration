@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import socket
+from collections.abc import Generator
 
 import pytest
 
+from custom_components.ruideng_usb_meter.protocol import links
 from custom_components.ruideng_usb_meter.protocol.errors import TransportError
 from custom_components.ruideng_usb_meter.protocol.links import (
     MAX_BACKOFF,
@@ -156,3 +158,71 @@ def test_rfcomm_binds_to_adapter(rfcomm_socket: type[_FakeRfcommSocket]) -> None
         ("bind", ("2C:CF:67:00:00:01", 0)),
         ("connect", ("00:16:A6:00:1C:E3", 1)),
     ]
+
+
+class _PairedSocket:
+    """One end of a real socketpair standing in for a connected RFCOMM socket."""
+
+    # Made by the fixture before socket.socket is patched (socketpair() calls it).
+    pending: socket.socket
+    peer: socket.socket
+
+    def __init__(self, *_args: object) -> None:
+        self._sock = self.pending
+
+    def settimeout(self, timeout: float) -> None:
+        self._sock.settimeout(timeout)
+
+    def connect(self, _address: tuple[str, int]) -> None:
+        pass
+
+    def sendall(self, data: bytes) -> None:
+        self._sock.sendall(data)
+
+    def recv(self, size: int) -> bytes:
+        return self._sock.recv(size)
+
+    def close(self) -> None:
+        self._sock.close()
+
+
+@pytest.fixture
+def paired(monkeypatch: pytest.MonkeyPatch) -> Generator[type[_PairedSocket]]:
+    _PairedSocket.pending, _PairedSocket.peer = socket.socketpair()
+    monkeypatch.setattr(socket, "socket", _PairedSocket)
+    monkeypatch.setattr(socket, "AF_BLUETOOTH", 31, raising=False)
+    monkeypatch.setattr(socket, "BTPROTO_RFCOMM", 3, raising=False)
+    monkeypatch.setattr(links, "READ_TIMEOUT", 0.05)
+    yield _PairedSocket
+    _PairedSocket.pending.close()
+    _PairedSocket.peer.close()
+
+
+def test_rfcomm_read_write_and_discard(paired: type[_PairedSocket]) -> None:
+    link = RfcommLink("00:16:A6:00:1C:E3", 1)
+    link.open()
+    link.write(b"\xf0")
+    assert paired.peer.recv(16) == b"\xf0"
+    # Nothing arrived within the read timeout.
+    assert link.read(16) == b""
+    paired.peer.sendall(b"stale tail")
+    link.discard_input()
+    paired.peer.sendall(b"fresh")
+    assert link.read(16) == b"fresh"
+    # The meter hanging up is an error, not an empty read.
+    paired.peer.close()
+    with pytest.raises(TransportError, match="closed the RFCOMM connection"):
+        link.read(16)
+    link.close()
+    with pytest.raises(TransportError, match="not connected"):
+        link.write(b"x")
+    with pytest.raises(TransportError, match="not connected"):
+        link.discard_input()
+
+
+def test_rfcomm_write_failure_is_transport_error(paired: type[_PairedSocket]) -> None:
+    link = RfcommLink("00:16:A6:00:1C:E3", 1)
+    link.open()
+    paired.peer.close()
+    with pytest.raises(TransportError, match=r"RFCOMM write failed"):
+        link.write(b"\xf0")
