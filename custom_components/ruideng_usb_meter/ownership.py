@@ -46,6 +46,8 @@ RELEASE_TIMEOUT: Final = 15.0
 RELEASE_POLL: Final = 0.5
 # All servers are asked at once; none may hold up setup or a failed poll for longer than this.
 QUERY_BUDGET: Final = 5.0
+# A discovered server unreachable for this long (seconds) is forgotten until rediscovered.
+FORGET_AFTER: Final = 24 * 3600.0
 
 
 @dataclass(slots=True)
@@ -54,8 +56,8 @@ class _Servers:
 
     store: Store[list[str]]
     urls: set[str]
-    # Servers already reported unreachable, so the log says it once per outage.
-    unreachable: set[str] = field(default_factory=set)
+    # Servers seen unreachable, with when the outage began (the log says it once per outage).
+    unreachable: dict[str, float] = field(default_factory=dict)
 
     def save(self) -> None:
         self.store.async_delay_save(lambda: sorted(self.urls), 1.0)
@@ -223,7 +225,7 @@ async def _async_holders(
     holders: list[tuple[str, RdUsbClient]] = []
     for url, client, result in zip(urls, clients, results, strict=True):
         if isinstance(result, RdUsbServerInfo):
-            servers.unreachable.discard(url)
+            servers.unreachable.pop(url, None)
             if result.holds(address) or (url == own_server and result.holds_unidentified):
                 holders.append((url, client))
         elif isinstance(result, RdTechError | TimeoutError):
@@ -234,11 +236,17 @@ async def _async_holders(
 
 
 def _unreachable(hass: HomeAssistant, servers: _Servers, url: str, err: BaseException) -> None:
+    now = time.monotonic()
     if url not in servers.unreachable:
-        servers.unreachable.add(url)
+        servers.unreachable[url] = now
         _LOGGER.info("rd-usb at %s is unreachable: %s", redact_url(url), str(err) or "timed out")
-    # A discovered server without an entry may be gone for good; discovery adds it back.
-    if url in servers.urls and url not in _entry_servers(hass):
+    # A discovered server without an entry that stays away this long is gone for good; a short
+    # outage (reboot, Wi-Fi) must not forget it, as mDNS may not announce it again soon.
+    if (
+        url in servers.urls
+        and url not in _entry_servers(hass)
+        and now - servers.unreachable[url] >= FORGET_AFTER
+    ):
         servers.urls.discard(url)
         servers.save()
 

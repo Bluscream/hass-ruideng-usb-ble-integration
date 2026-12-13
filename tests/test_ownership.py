@@ -287,8 +287,11 @@ async def test_silent_servers_do_not_stall_setup(
         assert await hass.config_entries.async_setup(entry.entry_id)
     assert "close" in holder.events
     servers_data = await ownership._async_servers(hass)
+    # One miss does not forget a discovered server; a long outage does.
+    assert servers_data.urls == {SERVER, gone}
+    with patch.object(ownership, "FORGET_AFTER", 0):
+        await ownership.async_release_meter(hass, entry)
     assert servers_data.urls == {SERVER}
-    await ownership.async_release_meter(hass, entry)
     unreachable = [r for r in caplog.records if "unreachable" in r.getMessage()]
     assert [r.levelno for r in unreachable] == [logging.INFO, logging.INFO]
     assert sorted(str(r.args[0]) for r in unreachable if isinstance(r.args, tuple)) == [

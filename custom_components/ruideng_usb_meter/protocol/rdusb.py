@@ -497,8 +497,11 @@ class RdUsbClient:
             _LOGGER.warning("Ignoring an rd-usb update: %s", err)
             return
         self._received = time.monotonic()
-        # An update proves the meter is connected even if the status event was missed.
-        self.status = RdUsbStatus.CONNECTED
+        # An update proves the meter is connected even if the status event was missed, but not
+        # while rd-usb is closing: a last update between disconnecting and disconnected must
+        # not look like a reconnect (the switch would report a false retake).
+        if self.status is not RdUsbStatus.DISCONNECTING:
+            self.status = RdUsbStatus.CONNECTED
         self._notify()
 
     def _notify(self) -> None:

@@ -639,6 +639,9 @@ async def test_client_rejects_stale_and_idle_data(hass: HomeAssistant, rdusb: Rd
         await client.read()
     await rdusb.sockets.last.fire("update", "{broken")
     assert client.status is RdUsbStatus.DISCONNECTING
+    # A last valid update while rd-usb closes is not a reconnect.
+    await rdusb.sockets.last.fire("update", update_payload())
+    assert client.status is RdUsbStatus.DISCONNECTING
 
 
 @pytest.mark.usefixtures("rdusb")
