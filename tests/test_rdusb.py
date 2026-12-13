@@ -1,5 +1,7 @@
 """rd-usb transport: flows, discovery, pushed updates, the connect switch and transport switching."""
 
+import logging
+from datetime import timedelta
 from ipaddress import ip_address
 from unittest.mock import ANY, patch
 
@@ -19,7 +21,8 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from yarl import URL
 
 from custom_components.ruideng_usb_meter.const import (
@@ -702,3 +705,39 @@ async def test_socket_reconnect_refreshes_status_from_page(
     await rdusb.sockets.last.fire("connect")
     assert "Could not refresh rd-usb status after reconnecting" in caplog.text
     assert len(notified) == 3
+
+
+async def test_idle_server_setup_logs_no_error(
+    hass: HomeAssistant, rdusb: RdUsbSim, caplog: pytest.LogCaptureFixture
+) -> None:
+    rdusb.serve(status="Disconnected")
+    entry = _rdusb_entry()
+    await setup_entry(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    # Exactly one page read for start(): the first Socket.IO connect does not read it again.
+    assert rdusb.http.call_count == 1
+
+
+async def test_pushed_data_goes_stale_without_polling(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    entry = _rdusb_entry()
+    await setup_entry(hass, entry)
+    voltage = entity_id_of(hass, "sensor", entry, "voltage")
+    await rdusb.sockets.last.fire("update", update_payload(voltage=5.2))
+    await hass.async_block_till_done()
+    assert float(state_of(hass, voltage)) == pytest.approx(5.2)
+    # rd-usb falls silent: the staleness timer, not a poll, marks the data unavailable.
+    with patch("custom_components.ruideng_usb_meter.protocol.rdusb.time.monotonic") as clock:
+        clock.return_value = 10**9
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
+        await hass.async_block_till_done()
+    assert state_of(hass, voltage) == STATE_UNAVAILABLE
+    assert entry.runtime_data.coordinator.update_interval is None
+
+
+async def test_page_probe_builds_no_socket(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    client = RdUsbClient(URL(BASE), async_get_clientsession(hass), stale_after=30)
+    await client.fetch_info()
+    assert rdusb.sockets.sockets == []
+    assert not client.server_connected
+    await client.stop()

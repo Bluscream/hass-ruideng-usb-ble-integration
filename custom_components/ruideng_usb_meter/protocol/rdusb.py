@@ -323,32 +323,43 @@ class RdUsbClient:
         # The model from the config entry, for when the start page names none.
         self._model_hint = model_hint
         self._listeners: list[Listener] = []
-        self._socket: _SocketClient = socketio.AsyncClient(
-            reconnection=True,
-            reconnection_delay_max=30,
-            handle_sigint=False,
-            http_session=session,
-        )
+        # Built by start() only: page probes (flows, ownership checks) never need a socket.
+        self._socket: _SocketClient | None = None
+        # start() has just read the page, so the first "connect" need not read it again.
+        self._page_fresh = False
         self.info: RdUsbServerInfo | None = None
         self.status = RdUsbStatus.DISCONNECTED
         self._reading: RdUsbReading | None = None
         self._received = 0.0
+
+    def _build_socket(self) -> _SocketClient:
+        sock: _SocketClient = socketio.AsyncClient(
+            reconnection=True,
+            reconnection_delay_max=30,
+            handle_sigint=False,
+            http_session=self._session,
+        )
         for event in RdUsbStatus:
-            self._socket.on(event.value, self._status_handler(event))
-        self._socket.on("update", self._on_update)
-        self._socket.on("connect", self._on_connect)
-        self._socket.on("disconnect", self._on_disconnect)
+            sock.on(event.value, self._status_handler(event))
+        sock.on("update", self._on_update)
+        sock.on("connect", self._on_connect)
+        sock.on("disconnect", self._on_disconnect)
+        return sock
 
     @property
     def server_connected(self) -> bool:
         """Whether the Socket.IO connection to rd-usb is up."""
-        return self._socket.connected
+        return self._socket is not None and self._socket.connected
 
     @property
     def stale_after(self) -> float:
         """Seconds without an update after which the data is stale, at least 5 rd-usb periods."""
         rate = self.info.rate if self.info else 1.0
         return max(self._stale_after, STALE_RATE_FACTOR * rate)
+
+    def set_stale_after(self, seconds: float) -> None:
+        """Change the minimum staleness limit, e.g. after the poll interval changed."""
+        self._stale_after = seconds
 
     def add_listener(self, listener: Listener) -> Callable[[], None]:
         """Call ``listener`` after every update or status change; returns the remover."""
@@ -390,6 +401,9 @@ class RdUsbClient:
         own retry takes over. Once connected, python-socketio reconnects by itself.
         """
         info = await self.fetch_info()
+        if self._socket is None:
+            self._socket = self._build_socket()
+        self._page_fresh = True
         try:
             await self._socket.connect(
                 str(self._base_url.origin()),
@@ -398,16 +412,22 @@ class RdUsbClient:
                 retry=False,
             )
         except (socketio.exceptions.ConnectionError, aiohttp.ClientError) as err:
+            self._page_fresh = False
             msg = f"Socket.IO connection to rd-usb failed: {err}"
             raise TransportError(msg) from err
 
     async def stop(self) -> None:
         """Close the Socket.IO connection and cancel any pending reconnect."""
-        await self._socket.shutdown()
+        if self._socket is not None:
+            await self._socket.shutdown()
 
     async def read(self) -> RdUsbReading:
         """Return the latest measurement, or raise when it cannot be trusted."""
-        if not self._socket.connected:
+        return self.latest()
+
+    def latest(self) -> RdUsbReading:
+        """Return the latest measurement without I/O, or raise when it cannot be trusted."""
+        if not self.server_connected:
             msg = "Not connected to rd-usb"
             raise TransportError(msg)
         if self.status is not RdUsbStatus.CONNECTED:
@@ -466,7 +486,7 @@ class RdUsbClient:
         await self._emit("close")
 
     async def _emit(self, event: str, data: object = None) -> None:
-        if not self._socket.connected:
+        if self._socket is None or not self._socket.connected:
             msg = "Not connected to rd-usb"
             raise TransportError(msg)
         try:
@@ -485,10 +505,14 @@ class RdUsbClient:
 
     async def _on_connect(self) -> None:
         # Status events sent while the socket was down are lost; the start page has the truth.
-        try:
-            await self.fetch_info()
-        except (TransportError, FrameError) as err:
-            _LOGGER.warning("Could not refresh rd-usb status after reconnecting: %s", err)
+        # On the first connect start() has just read it.
+        if self._page_fresh:
+            self._page_fresh = False
+        else:
+            try:
+                await self.fetch_info()
+            except (TransportError, FrameError) as err:
+                _LOGGER.warning("Could not refresh rd-usb status after reconnecting: %s", err)
         self._notify()
 
     def _on_disconnect(self, *_reason: object) -> None:

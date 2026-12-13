@@ -1,6 +1,11 @@
 """RuiDeng/RDTech USB power meters (UM24C, UM25C, UM34C, TC66, TC66C)."""
 
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+import logging
+from collections.abc import Mapping
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.const import CONF_SCAN_INTERVAL, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
@@ -8,10 +13,13 @@ from .const import CONF_TRANSPORT, DOMAIN, Transport
 from .coordinator import (
     RdTechConfigEntry,
     RdTechCoordinator,
+    RdUsbRuntime,
     TcRuntime,
     UmRuntime,
     build_meter,
     build_rdusb_runtime,
+    rdusb_stale_after,
+    scan_interval,
 )
 from .ownership import (
     MeterHeldError,
@@ -19,7 +27,7 @@ from .ownership import (
     async_clear_issue,
     async_release_meter,
 )
-from .protocol.errors import RdTechError
+from .protocol.errors import RdTechError, TransportError
 from .protocol.meters import UmMeter
 
 PLATFORMS: list[Platform] = [
@@ -38,7 +46,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: RdTechConfigEntry) -> bo
         await _async_setup_rdusb(hass, entry)
     else:
         await _async_setup_direct(hass, entry)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    loaded_data, loaded_options = dict(entry.data), _without_interval(entry.options)
+
+    async def _async_entry_updated(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:
+        # A new poll interval applies in place; anything else (transport, adapter, ...) reloads.
+        if dict(entry.data) == loaded_data and _without_interval(entry.options) == loaded_options:
+            _apply_scan_interval(entry)
+            return
+        await hass.config_entries.async_reload(entry.entry_id)
+
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
 
     async def _async_stop(_event: Event) -> None:
         # Stop polling first, or the next poll reopens the link just closed; then release
@@ -101,12 +118,11 @@ async def _async_setup_rdusb(hass: HomeAssistant, entry: RdTechConfigEntry) -> N
             translation_key="rdusb_unreachable",
             translation_placeholders={"error": str(err)},
         ) from err
-    # rd-usb may be idle; setup still succeeds so the connect switch can start it.
-    try:
-        await runtime.coordinator.async_refresh()
-    except BaseException:
-        await runtime.client.stop()
-        raise
+    # rd-usb may be idle; setup still succeeds so the connect switch can start it. The state
+    # comes from the page start() just read: no ERROR in the log for an idle server.
+    runtime.coordinator.async_set_unavailable(
+        TransportError("waiting for rd-usb data"), logging.DEBUG
+    )
     entry.runtime_data = runtime
 
 
@@ -123,6 +139,15 @@ async def async_remove_entry(hass: HomeAssistant, entry: RdTechConfigEntry) -> N
     async_clear_issue(hass, entry)
 
 
-async def _async_update_listener(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:
-    """Reload so a changed poll interval or transport takes effect."""
-    await hass.config_entries.async_reload(entry.entry_id)
+def _without_interval(options: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in options.items() if key != CONF_SCAN_INTERVAL}
+
+
+def _apply_scan_interval(entry: RdTechConfigEntry) -> None:
+    """Use the entry's poll interval without reconnecting."""
+    seconds = scan_interval(entry)
+    runtime = entry.runtime_data
+    if isinstance(runtime, RdUsbRuntime):
+        runtime.client.set_stale_after(rdusb_stale_after(seconds))
+    else:
+        runtime.coordinator.update_interval = timedelta(seconds=seconds)

@@ -4,15 +4,16 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, CONF_MODEL, CONF_PORT, CONF_SCAN_INTERVAL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from yarl import URL
 
@@ -32,7 +33,7 @@ from .const import (
     Family,
     Transport,
 )
-from .protocol.errors import RdTechError
+from .protocol.errors import RdTechError, TransportError
 from .protocol.links import RfcommLink, SerialLink, StreamLink
 from .protocol.meters import Meter, TcBleMeter, TcMeter, TcSerialMeter, UmMeter
 from .protocol.rdusb import RdUsbClient, RdUsbReading
@@ -112,7 +113,23 @@ class RdTechCoordinator[R: Reading](DataUpdateCoordinator[R]):
                 translation_key="command_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
-        await self.async_request_refresh()
+        # Refresh now so entities show the effect: the debounced request would wait out its
+        # cooldown. Pushed (rd-usb) data arrives by itself.
+        if self.update_interval is not None:
+            await self.async_refresh()
+
+    @callback
+    def async_set_unavailable(self, err: Exception, level: int = logging.INFO) -> None:
+        """Mark the data unavailable; log ``err`` at ``level`` once per outage.
+
+        Unlike async_set_update_error (always ERROR), for expected states such as rd-usb being
+        idle or disconnected from the meter.
+        """
+        self.last_exception = err
+        if self.last_update_success:
+            self.logger.log(level, "%s: no data: %s", self.name, err)
+            self.last_update_success = False
+            self.async_update_listeners()
 
 
 @dataclass(slots=True)
@@ -160,6 +177,11 @@ def scan_interval(entry: ConfigEntry) -> int:
     return int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
 
 
+def rdusb_stale_after(poll_seconds: float) -> float:
+    """Seconds without rd-usb data after which entities go unavailable."""
+    return max(RDUSB_MIN_STALE_AFTER, RDUSB_STALE_POLLS * poll_seconds)
+
+
 def build_rdusb_client(
     hass: HomeAssistant,
     url: str,
@@ -174,19 +196,41 @@ def build_rdusb_client(
 
 def build_rdusb_runtime(hass: HomeAssistant, entry: ConfigEntry) -> RdUsbRuntime:
     """Create the client and a coordinator that refreshes on every pushed update."""
-    stale_after = max(RDUSB_MIN_STALE_AFTER, RDUSB_STALE_POLLS * scan_interval(entry))
+    stale_after = rdusb_stale_after(scan_interval(entry))
     client = build_rdusb_client(
         hass, str(entry.data[CONF_RDUSB_URL]), stale_after, str(entry.data.get(CONF_MODEL, ""))
     )
     coordinator = RdTechCoordinator(hass, entry, client)
+    # rd-usb pushes its data; nothing is polled.
+    coordinator.update_interval = None
+    cancel_stale: list[Callable[[], None]] = []
 
+    @callback
     def pushed() -> None:
-        # The poll only checks freshness, so refreshing on every push costs no I/O.
-        entry.async_create_background_task(
-            hass, coordinator.async_refresh(), f"{DOMAIN} rd-usb refresh"
-        )
+        # Every push (update or status change) is checked without I/O and handed straight to
+        # the coordinator; a timer marks the data stale when rd-usb falls silent.
+        while cancel_stale:
+            cancel_stale.pop()()
+        try:
+            reading = client.latest()
+        except TransportError as err:
+            coordinator.async_set_unavailable(err)
+            return
+        coordinator.async_set_updated_data(reading)
+        cancel_stale.append(async_call_later(hass, client.stale_after, stale))
+
+    @callback
+    def stale(_now: datetime) -> None:
+        # Must run on the event loop: a plain function would be run in an executor thread.
+        pushed()
+
+    @callback
+    def stop_timer() -> None:
+        while cancel_stale:
+            cancel_stale.pop()()
 
     entry.async_on_unload(client.add_listener(pushed))
+    entry.async_on_unload(stop_timer)
     return RdUsbRuntime(client, coordinator, Family(str(entry.data[CONF_FAMILY])))
 
 

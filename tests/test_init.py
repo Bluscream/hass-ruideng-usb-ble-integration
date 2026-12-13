@@ -9,6 +9,7 @@ from homeassistant.const import (
     CONF_ADDRESS,
     CONF_MODEL,
     CONF_PORT,
+    CONF_SCAN_INTERVAL,
     EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
 )
@@ -339,3 +340,23 @@ async def test_tc66c_ble(hass: HomeAssistant, ble_sim: BleSim) -> None:
     assert device.model == "TC66C"
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert ble_sim.clients[0].disconnects == 1
+
+
+async def test_poll_interval_change_applies_without_reload(
+    hass: HomeAssistant, sim: MeterSim
+) -> None:
+    entry = await _setup(hass, Family.UM, "um25c")
+    opens = sim.links[-1].opens
+    with patch.object(hass.config_entries, "async_reload") as reload:
+        hass.config_entries.async_update_entry(entry, options={CONF_SCAN_INTERVAL: 42})
+        await hass.async_block_till_done()
+    reload.assert_not_called()
+    assert entry.runtime_data.coordinator.update_interval == timedelta(seconds=42)
+    assert sim.links[-1].opens == opens
+    # Any other change still reloads.
+    with patch.object(hass.config_entries, "async_reload") as reload:
+        hass.config_entries.async_update_entry(
+            entry, options={CONF_SCAN_INTERVAL: 42, "release_rdusb": False}
+        )
+        await hass.async_block_till_done()
+    reload.assert_called_once()
