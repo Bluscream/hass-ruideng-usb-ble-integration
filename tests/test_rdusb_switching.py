@@ -333,6 +333,73 @@ async def test_use_rdusb_failure_keeps_direct_entry(
     assert float(state_of(hass, entity_id_of(hass, "sensor", entry, "voltage"))) > 0
 
 
+async def test_use_rdusb_failure_sets_up_retrying_entry_again(
+    hass: HomeAssistant, sim: MeterSim, rdusb: RdUsbSim
+) -> None:
+    rdusb.serve(status="Disconnected")
+    sim.silent = True
+    entry = _rfcomm_entry(sim)
+    await setup_entry(hass, entry)
+    assert entry.state.name == "SETUP_RETRY"
+    sim.silent = False
+    with patch("custom_components.ruideng_usb_meter.options_flow.OPEN_TIMEOUT", 0.1):
+        result = await use_rdusb(hass, entry, BASE)
+    assert result["errors"] == {"base": "rdusb_open_failed"}
+    # Not left NOT_LOADED: it was meant to run, so it is set up again (and now reads).
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_TRANSPORT] == Transport.RFCOMM
+
+
+async def test_use_rdusb_refuses_while_entry_busy(
+    hass: HomeAssistant, sim: MeterSim, rdusb: RdUsbSim
+) -> None:
+    entry = _rfcomm_entry(sim)
+    await setup_entry(hass, entry)
+    entry.mock_state(hass, ConfigEntryState.SETUP_IN_PROGRESS)
+    result = await use_rdusb(hass, entry, BASE)
+    assert result["errors"] == {"base": "rdusb_open_failed"}
+    assert "being set up" in result["description_placeholders"]["error"]
+    assert rdusb.sockets.sockets == [] or all(not s.emitted for s in rdusb.sockets.sockets)
+    assert entry.data[CONF_TRANSPORT] == Transport.RFCOMM
+
+
+async def test_direct_setup_failure_gives_meter_back_to_rdusb(
+    hass: HomeAssistant, sim: MeterSim, rdusb: RdUsbSim
+) -> None:
+    sim.um.model = UmModel.UM34C
+    sim.silent = True
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="rdusb_nas:5010",
+        title="UM34C via rd-usb (nas)",
+        data={
+            CONF_TRANSPORT: Transport.RDUSB,
+            CONF_FAMILY: Family.UM,
+            CONF_MODEL: "UM34C",
+            CONF_RDUSB_URL: BASE,
+            CONF_ADDRESS: MAC,
+        },
+    )
+    await setup_entry(hass, entry)
+    own = rdusb.sockets.sockets[0]
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "use_direct"}
+    )
+    with (
+        patch.object(ownership, "RELEASE_TIMEOUT", 0.05),
+        patch.object(ownership, "RELEASE_POLL", 0),
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {CONF_TRANSPORT: Transport.RFCOMM, CONF_ADDRESS: MAC, CONF_CHANNEL: 1},
+        )
+    assert (result["errors"] or {}).get("base") in {"cannot_connect", "held_by_rdusb"}
+    assert entry.data[CONF_TRANSPORT] == Transport.RDUSB
+    # The entry's own client asked rd-usb to take the meter again.
+    assert own.emitted[-1][0] == "open"
+
+
 async def test_switch_rejects_wrong_meter_type(
     hass: HomeAssistant, sim: MeterSim, rdusb: RdUsbSim
 ) -> None:
