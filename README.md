@@ -19,6 +19,14 @@ to the meters **directly** over Bluetooth Low Energy, Bluetooth classic or a ser
 them **through an [rd-usb](https://github.com/kolinger/rd-usb) server**. Each meter becomes one
 device with every value its protocol reports.
 
+> [!TIP]
+> **Companion add-on / Unraid template:**
+> [RD-USB for Home Assistant & Unraid](https://github.com/Bluscream/hass-ruideng-usb-ble-addon)
+> runs rd-usb as a Home Assistant add-on (UM meters work through its built-in RFCOMM bridge),
+> as an Unraid template or with Docker Compose, and announces itself to this integration.
+>
+> [![Add add-on repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FBluscream%2Fhass-ruideng-usb-ble-addon)
+
 ## Features
 
 - Direct connections: TC66C over BLE (also through ESPHome Bluetooth proxies), UM24C/UM25C/UM34C
@@ -223,7 +231,8 @@ Example with Avahi (`/etc/avahi/services/rd-usb.service`):
 ```
 
 **Supervisor discovery (add-on):** the add-on declares `discovery: [ruideng_usb_meter]` and posts
-`{"host": "<add-on hostname>", "port": <port>, "path": "/", "meters": ["<MAC>", …]}` (`path` and
+`{"host": "<host>", "port": <port>, "path": "/", "meters": ["<MAC>", …]}` (the companion add-on
+announces `127.0.0.1:45010`, since it and Core share the host network; `path` and
 `meters` optional). The announced URL must be reachable from Home Assistant Core: the integration
 probes it and drops the discovery if it does not answer. An ingress path does not work there,
 because ingress admits only the Supervisor's proxy (it answered 403); announce a port the add-on
