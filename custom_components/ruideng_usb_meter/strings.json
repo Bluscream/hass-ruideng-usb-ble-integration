@@ -129,7 +129,8 @@
       "invalid_address": "Enter a Bluetooth address of six hexadecimal pairs separated by colons.",
       "held_by_rdusb": "The meter is held by rd-usb at {holder}, which did not release it. Disconnect it in rd-usb and try again.",
       "invalid_port": "Enter the serial port.",
-      "cannot_connect": "The meter did not answer. Check that it is powered, in range and not connected to another app."
+      "cannot_connect": "The meter did not answer. Check that it is powered, in range and not connected to another app.",
+      "rdusb_open_failed": "rd-usb could not take over the meter, so the entry stays direct: {error}"
     }
   },
   "selector": {

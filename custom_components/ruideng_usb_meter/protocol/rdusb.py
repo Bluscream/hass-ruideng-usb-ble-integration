@@ -43,6 +43,7 @@ _TABLE_MODE: Final = 6
 _VERSION_SELECT = re.compile(r'<select[^>]*name="version"[^>]*>(.*?)</select>', re.DOTALL)
 _RATE_SELECT = re.compile(r'<select[^>]*name="rate"[^>]*>(.*?)</select>', re.DOTALL)
 _SELECTED_OPTION = re.compile(r'<option value="([^"]+)"\s+selected')
+_OPTION_VALUE = re.compile(r'<option value="([^"]+)"')
 _NAME_INPUT = re.compile(r'name="name"\s+value="([^"]*)"')
 # rd-usb renders its configured addresses even in hidden sections ("Setup" when none is set).
 _HEX = r"[0-9A-Fa-f]{2}"
@@ -92,6 +93,8 @@ class RdUsbServerInfo:
     rfcomm_address: str | None = None
     ble_address: str | None = None
     port: str | None = None
+    # Every meter type rd-usb offers (option values, e.g. `UM34C-Serial`).
+    versions: tuple[str, ...] = ()
 
     @property
     def meter_address(self) -> str | None:
@@ -182,6 +185,7 @@ def parse_index(page: str) -> RdUsbServerInfo:
         rfcomm_address=_first(_RFCOMM_ADDRESS, page, upper=True),
         ble_address=_first(_BLE_ADDRESS, page, upper=True),
         port=_first(_PORT_INPUT, page, upper=False),
+        versions=tuple(_OPTION_VALUE.findall(select.group(1))),
     )
 
 
@@ -396,16 +400,7 @@ class RdUsbClient:
         info = await self.fetch_info()
         version = info.version
         if version is None:
-            # A serial port is set, so rd-usb runs a -Serial variant its page cannot mark;
-            # the entry's plain model would switch it to Bluetooth and lose that setup.
-            if not self._model_hint or info.port:
-                msg = (
-                    "rd-usb marks no meter type (for example a -Serial variant); "
-                    "select the model in rd-usb and connect there once"
-                )
-                raise RdTechError(msg)
-            # The entry's model is rd-usb's option value for a Bluetooth/USB meter of that type.
-            version = self._model_hint
+            version = self._unmarked_version(info)
             _LOGGER.info(
                 "rd-usb at %s marks no meter type; opening it as %s",
                 redact(self._base_url),
@@ -419,6 +414,23 @@ class RdUsbClient:
                 "rate": max(info.rate, MIN_OPEN_RATE),
             },
         )
+
+    def _unmarked_version(self, info: RdUsbServerInfo) -> str:
+        """Pick rd-usb's option value when its page marks none, from the entry's model.
+
+        Seen live: rd-usb's config holds the label ``UM34C Serial`` with a serial port set, so no
+        option is marked. With a port, the ``-Serial`` variant keeps rd-usb on that port; the
+        plain model would move it to Bluetooth.
+        """
+        if self._model_hint:
+            candidate = f"{self._model_hint}-Serial" if info.port else self._model_hint
+            if candidate in info.versions or (not info.versions and not info.port):
+                return candidate
+        msg = (
+            "rd-usb marks no meter type and offers none matching this entry; "
+            "select the model in rd-usb and connect there once"
+        )
+        raise RdTechError(msg)
 
     async def close_meter(self) -> None:
         """Ask rd-usb to disconnect from its meter."""

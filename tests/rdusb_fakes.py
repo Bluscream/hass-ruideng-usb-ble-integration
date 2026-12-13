@@ -119,10 +119,12 @@ class SocketFactory:
 
     sockets: list[FakeSocket] = field(default_factory=list)
     fail_connect: bool = False
+    # Replies every new socket starts with, e.g. `{"open": ["connected"]}`.
+    replies: dict[str, list[str]] = field(default_factory=dict)
 
     def __call__(self, **kwargs: object) -> FakeSocket:
         assert kwargs["handle_sigint"] is False
-        socket = FakeSocket(fail_connect=self.fail_connect)
+        socket = FakeSocket(fail_connect=self.fail_connect, replies=dict(self.replies))
         self.sockets.append(socket)
         return socket
 

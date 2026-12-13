@@ -162,7 +162,11 @@ exactly like their direct-mode counterparts.
 ## Switching an entry between direct and rd-usb
 
 - *Read through an rd-usb server instead* switches a directly connected entry to rd-usb, after
-  checking that the server is configured for the same meter and no other entry uses it.
+  checking that the server is configured for the same meter and no other entry uses it. It then
+  hands the meter over: the direct link is closed, rd-usb is told to `open` the meter (its marked
+  type, or the entry's model; the `-Serial` variant when rd-usb has a serial port set) and must
+  report *Connected* within 30 s. If it does not, the step fails with the reason and the entry
+  stays direct.
 - *Switch back to the direct connection* returns it to the settings it had before.
 - *Connect directly instead* (entries created from an rd-usb server) asks for the direct
   connection (Bluetooth classic, BLE or serial; the MAC is prefilled from rd-usb), frees the meter

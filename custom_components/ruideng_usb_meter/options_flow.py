@@ -6,11 +6,13 @@ and its history stay the same; the update listener reloads the entry with the ne
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Any, Final
 
 import probatio
 from homeassistant.components.usb import get_serial_by_id
-from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_ADDRESS, CONF_PORT
 from homeassistant.helpers.selector import (
     NumberSelector,
@@ -37,9 +39,11 @@ from .const import (
     DOMAIN,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
+    RDUSB_SESSION_NAME,
     Family,
     Transport,
 )
+from .coordinator import build_rdusb_client
 from .flow_helpers import (
     family_of,
     normalize_mac,
@@ -47,8 +51,15 @@ from .flow_helpers import (
     probe_direct,
     probe_rdusb,
 )
+from .protocol.errors import RdTechError
+from .protocol.rdusb import RdUsbStatus
 from .protocol.tc import TcReading
 from .protocol.um import UmReading
+
+_LOGGER = logging.getLogger(__name__)
+
+# How long rd-usb may take to connect to the meter when an entry is switched to it.
+OPEN_TIMEOUT: Final = 30.0
 
 # Direct transports per meter family, the usual one first.
 DIRECT_TRANSPORTS: Final = {
@@ -138,6 +149,7 @@ class RdTechOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Read this meter through an rd-usb server from now on."""
         errors: dict[str, str] = {}
+        placeholders = {"error": ""}
         data = self.config_entry.data
         if user_input is not None:
             url = normalize_rdusb_url(str(user_input[CONF_RDUSB_URL]))
@@ -155,17 +167,25 @@ class RdTechOptionsFlow(OptionsFlow):
                 errors["base"] = "rdusb_wrong_meter"
             elif self._url_in_use(str(url)):
                 errors["base"] = "rdusb_in_use"
+            elif (error := await self._async_hand_over(str(url))) is not None:
+                errors["base"] = "rdusb_open_failed"
+                placeholders["error"] = error
             else:
-                return self._switch(
-                    {
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry,
+                    data={
                         **data,
                         CONF_TRANSPORT: Transport.RDUSB,
                         CONF_DIRECT_TRANSPORT: data[CONF_TRANSPORT],
                         CONF_RDUSB_URL: str(url),
-                    }
+                    },
                 )
+                # The entry was unloaded for the hand-over, so no update listener reloads it.
+                self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+                return self.async_create_entry(data=dict(self.config_entry.options))
         return self.async_show_form(
             step_id="use_rdusb",
+            description_placeholders=placeholders,
             data_schema=self.add_suggested_values_to_schema(
                 probatio.Schema({probatio.Required(CONF_RDUSB_URL): str}),
                 user_input or {CONF_RDUSB_URL: data.get(CONF_RDUSB_URL, "http://")},
@@ -264,6 +284,46 @@ class RdTechOptionsFlow(OptionsFlow):
         url = self.config_entry.data.get(CONF_RDUSB_URL)
         info = await probe_rdusb(self.hass, URL(str(url))) if url else None
         return info.meter_address if info else None
+
+    async def _async_hand_over(self, url: str) -> str | None:
+        """Hand the meter to rd-usb: drop the direct link, ``open`` it there, wait for data.
+
+        Returns None once rd-usb reports Connected, else the reason; the entry is then set up
+        again with its direct connection, so a failed switch never leaves a dead entry.
+        """
+        entry = self.config_entry
+        hass = self.hass
+        was_loaded = entry.state is ConfigEntryState.LOADED
+        # Unloading closes the RFCOMM/BLE/serial link; the meter accepts only one connection.
+        await hass.config_entries.async_unload(entry.entry_id)
+        client = build_rdusb_client(hass, url, model_hint=str(entry.data.get(CONF_MODEL, "")))
+        connected = asyncio.Event()
+
+        def on_status() -> None:
+            if client.status is RdUsbStatus.CONNECTED:
+                connected.set()
+
+        remove = client.add_listener(on_status)
+        try:
+            async with asyncio.timeout(OPEN_TIMEOUT):
+                await client.start()
+                on_status()
+                if not connected.is_set():
+                    await client.open_meter(RDUSB_SESSION_NAME)
+                await connected.wait()
+        except TimeoutError:
+            error = f"rd-usb did not connect to the meter within {OPEN_TIMEOUT:.0f} s"
+        except RdTechError as err:
+            error = str(err)
+        else:
+            return None
+        finally:
+            remove()
+            await client.stop()
+        _LOGGER.warning("Could not hand %s to rd-usb: %s", entry.title, error)
+        if was_loaded:
+            await hass.config_entries.async_setup(entry.entry_id)
+        return error
 
     def _url_in_use(self, url: str) -> bool:
         """Whether another entry already reads through the rd-usb server at ``url``."""

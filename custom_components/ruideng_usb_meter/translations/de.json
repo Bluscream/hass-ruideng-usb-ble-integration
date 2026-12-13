@@ -129,7 +129,8 @@
       "invalid_address": "Gib eine Bluetooth-Adresse aus sechs durch Doppelpunkte getrennten Hexadezimal-Paaren ein.",
       "held_by_rdusb": "Das Messgerät wird von rd-usb unter {holder} belegt und wurde nicht freigegeben. Trenne es in rd-usb und versuche es erneut.",
       "invalid_port": "Gib den seriellen Port an.",
-      "cannot_connect": "Das Messgerät antwortet nicht. Prüfe, ob es Strom hat, in Reichweite ist und nicht mit einer anderen App verbunden ist."
+      "cannot_connect": "Das Messgerät antwortet nicht. Prüfe, ob es Strom hat, in Reichweite ist und nicht mit einer anderen App verbunden ist.",
+      "rdusb_open_failed": "rd-usb konnte das Messgerät nicht übernehmen, der Eintrag bleibt direkt verbunden: {error}"
     }
   },
   "selector": {
