@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
@@ -44,6 +45,9 @@ from .protocol.um import UmReading
 _LOGGER = logging.getLogger(__name__)
 
 type Reading = UmReading | TcReading | RdUsbReading
+type BeforeConnect = Callable[[], Awaitable[None]]
+# After failed polls, look for another holder of the meter at most this often.
+RELEASE_RECHECK = 60.0
 
 
 class _Readable[R: Reading](Protocol):
@@ -55,8 +59,14 @@ class RdTechCoordinator[R: Reading](DataUpdateCoordinator[R]):
 
     config_entry: ConfigEntry
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, meter: _Readable[R]) -> None:
-        """Poll ``meter`` at the interval from the entry options."""
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        meter: _Readable[R],
+        before_connect: BeforeConnect | None = None,
+    ) -> None:
+        """Poll ``meter``; ``before_connect`` frees it from other holders after failures."""
         super().__init__(
             hass,
             _LOGGER,
@@ -65,9 +75,18 @@ class RdTechCoordinator[R: Reading](DataUpdateCoordinator[R]):
             update_interval=timedelta(seconds=scan_interval(entry)),
         )
         self._meter: _Readable[R] = meter
+        self._before_connect = before_connect
+        self._next_release_check = 0.0
 
     async def _async_update_data(self) -> R:
         try:
+            if (
+                self._before_connect is not None
+                and not self.last_update_success
+                and time.monotonic() >= self._next_release_check
+            ):
+                self._next_release_check = time.monotonic() + RELEASE_RECHECK
+                await self._before_connect()
             return await self._meter.read()
         except RdTechError as err:
             raise UpdateFailed(

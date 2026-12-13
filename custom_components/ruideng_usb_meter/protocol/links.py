@@ -5,6 +5,8 @@ Every method here blocks; callers run them in an executor thread.
 
 from __future__ import annotations
 
+import errno
+import logging
 import socket
 import time
 from collections.abc import Callable
@@ -18,6 +20,11 @@ READ_TIMEOUT = 1.0
 CONNECT_TIMEOUT = 15.0
 MIN_BACKOFF = 5.0
 MAX_BACKOFF = 60.0
+# Refusals that mean "someone else has the meter" when it answered a short while ago.
+BUSY_ERRNOS = frozenset({errno.EBUSY, errno.ECONNREFUSED, errno.EHOSTDOWN})
+RECENTLY_REACHABLE = 600.0
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class StreamLink(Protocol):
@@ -68,6 +75,8 @@ class RfcommLink:
         self._socket: socket.socket | None = None
         self._failures = 0
         self._next_attempt = 0.0
+        self._last_connected: float | None = None
+        self._busy_logged = False
 
     @property
     def is_open(self) -> bool:
@@ -91,6 +100,8 @@ class RfcommLink:
             raise
         self._failures = 0
         self._next_attempt = 0.0
+        self._last_connected = self._clock()
+        self._busy_logged = False
 
     def _connect(self) -> socket.socket:
         try:
@@ -105,16 +116,34 @@ class RfcommLink:
             sock.connect((self._address, self._channel))
         except OSError as err:
             sock.close()
+            self._note_refusal(err)
             msg = f"Could not connect to {self._address} channel {self._channel}: {err}"
             raise TransportError(msg) from err
         sock.settimeout(READ_TIMEOUT)
         return sock
 
+    def _note_refusal(self, err: OSError) -> None:
+        """Log once when a meter that answered recently refuses: someone else holds it."""
+        recent = (
+            self._last_connected is not None
+            and self._clock() - self._last_connected < RECENTLY_REACHABLE
+        )
+        if err.errno in BUSY_ERRNOS and recent and not self._busy_logged:
+            self._busy_logged = True
+            _LOGGER.warning(
+                "%s refused the connection (%s) although it was reachable recently; another "
+                "client probably holds it (rd-usb, a phone app or a second host). Retrying "
+                "with backoff",
+                self._address,
+                errno.errorcode.get(err.errno or 0, str(err.errno)),
+            )
+
     def close(self) -> None:
-        """Close the socket."""
+        """Close the socket; a reconnect soon after still counts as recently reachable."""
         if self._socket is not None:
             self._socket.close()
             self._socket = None
+            self._last_connected = self._clock()
 
     def _connected(self) -> socket.socket:
         if self._socket is None:

@@ -21,8 +21,10 @@ from .const import (
     CONF_DIRECT_TRANSPORT,
     CONF_FAMILY,
     CONF_RDUSB_URL,
+    CONF_RELEASE_RDUSB,
     CONF_SCAN_INTERVAL,
     CONF_TRANSPORT,
+    DEFAULT_RELEASE_RDUSB,
     DEFAULT_SCAN_INTERVAL,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
@@ -49,13 +51,19 @@ class RdTechOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Show or store the poll interval and, for Bluetooth classic, the local adapter."""
         options = self.config_entry.options
-        rfcomm = self.config_entry.data.get(CONF_TRANSPORT) == Transport.RFCOMM
+        transport = self.config_entry.data.get(CONF_TRANSPORT)
+        rfcomm = transport == Transport.RFCOMM
+        bluetooth = transport in {Transport.RFCOMM, Transport.BLE}
         errors: dict[str, str] = {}
         if user_input is not None:
             new: dict[str, Any] = {
                 **options,
                 CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
             }
+            if bluetooth:
+                new[CONF_RELEASE_RDUSB] = bool(
+                    user_input.get(CONF_RELEASE_RDUSB, DEFAULT_RELEASE_RDUSB)
+                )
             if not rfcomm:
                 # The field is hidden; keep the adapter for when the entry switches back.
                 return self.async_create_entry(data=new)
@@ -82,6 +90,13 @@ class RdTechOptionsFlow(OptionsFlow):
                 )
             )
         }
+        if bluetooth:
+            schema[
+                probatio.Required(
+                    CONF_RELEASE_RDUSB,
+                    default=options.get(CONF_RELEASE_RDUSB, DEFAULT_RELEASE_RDUSB),
+                )
+            ] = bool
         if rfcomm:
             schema[probatio.Optional(CONF_ADAPTER)] = str
         return self.async_show_form(

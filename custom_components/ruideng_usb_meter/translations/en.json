@@ -89,11 +89,13 @@
       "settings": {
         "data": {
           "scan_interval": "Poll interval",
-          "adapter": "Bluetooth adapter (MAC)"
+          "adapter": "Bluetooth adapter (MAC)",
+          "release_rdusb": "Release rd-usb sessions before connecting directly"
         },
         "title": "Settings",
         "data_description": {
-          "adapter": "Optional. The MAC of the local adapter to connect from, for example the USB dongle's. Empty lets the host choose."
+          "adapter": "Optional. The MAC of the local adapter to connect from, for example the USB dongle's. Empty lets the host choose.",
+          "release_rdusb": "Before connecting, ask every known rd-usb server to close a session it holds with this meter. The meter accepts only one connection at a time."
         }
       },
       "use_rdusb": {
@@ -242,6 +244,15 @@
     },
     "rdusb_unreachable": {
       "message": "The rd-usb server is unreachable: {error}"
+    },
+    "meter_held": {
+      "message": "The meter is held by rd-usb at {holder}, which did not release it."
+    }
+  },
+  "issues": {
+    "meter_held": {
+      "title": "{meter} is held by another rd-usb session",
+      "description": "rd-usb at {holder} is connected to {meter} and did not close its session when asked. The meter accepts only one connection, so Home Assistant does not connect directly until it is free. Disconnect it in rd-usb, or switch this entry to read through rd-usb in its options."
     }
   }
 }

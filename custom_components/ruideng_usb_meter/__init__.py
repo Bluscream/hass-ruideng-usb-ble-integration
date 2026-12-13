@@ -15,6 +15,7 @@ from .coordinator import (
     build_meter,
     build_rdusb_runtime,
 )
+from .ownership import MeterHeldError, async_release_meter
 from .protocol.errors import RdTechError
 from .protocol.meters import UmMeter
 
@@ -46,12 +47,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: RdTechConfigEntry) -> bo
 
 
 async def _async_setup_direct(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:
+    # Exactly one path per meter: an rd-usb session holding it is closed before connecting.
+    try:
+        await async_release_meter(hass, entry)
+    except MeterHeldError as err:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="meter_held",
+            translation_placeholders={"holder": err.holder},
+        ) from err
+
+    async def release() -> None:
+        await async_release_meter(hass, entry)
+
     meter = build_meter(hass, entry.data, entry.options)
     runtime: UmRuntime | TcRuntime
     if isinstance(meter, UmMeter):
-        runtime = UmRuntime(meter, RdTechCoordinator(hass, entry, meter))
+        runtime = UmRuntime(meter, RdTechCoordinator(hass, entry, meter, release))
     else:
-        runtime = TcRuntime(meter, RdTechCoordinator(hass, entry, meter))
+        runtime = TcRuntime(meter, RdTechCoordinator(hass, entry, meter, release))
     try:
         await runtime.coordinator.async_config_entry_first_refresh()
     except ConfigEntryNotReady:

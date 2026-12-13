@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from dataclasses import dataclass
 from ipaddress import ip_address
+from typing import Any
 from unittest.mock import ANY, patch
 
 import pytest
@@ -39,7 +40,14 @@ from custom_components.ruideng_usb_meter.protocol.errors import RdTechError, Tra
 from custom_components.ruideng_usb_meter.protocol.rdusb import RdUsbClient, RdUsbStatus
 
 from .conftest import MeterSim
-from .rdusb_fakes import LIVE_INDEX, LIVE_UPDATES, SocketFactory, index_html, update_payload
+from .rdusb_fakes import (
+    LIVE_INDEX,
+    LIVE_UPDATES,
+    FakeSocket,
+    SocketFactory,
+    index_html,
+    update_payload,
+)
 
 BASE = "http://nas:5010/"
 
@@ -278,7 +286,7 @@ async def test_live_server_updates_feed_entities(hass: HomeAssistant, rdusb: RdU
     await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
     assert rdusb.sockets.last.emitted[-1] == (
         "open",
-        {"version": "UM34C", "name": ANY, "rate": 1.0},
+        {"version": "UM34C", "name": ANY, "rate": 2.0},
     )
 
 
@@ -406,7 +414,7 @@ async def test_switch_starts_and_stops_rdusb(hass: HomeAssistant, rdusb: RdUsbSi
     assert _state(hass, switch) == STATE_OFF
     socket = rdusb.sockets.last
     await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
-    assert socket.emitted == [("open", {"version": "UM34C", "name": "2026-12-13", "rate": 1.0})]
+    assert socket.emitted == [("open", {"version": "UM34C", "name": "2026-12-13", "rate": 2.0})]
     await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
     assert socket.emitted[-1] == ("close", None)
 
@@ -462,8 +470,29 @@ async def test_client_rejects_stale_and_idle_data(hass: HomeAssistant, rdusb: Rd
 # Switching an existing entry between transports
 
 
-@pytest.mark.usefixtures("sim", "entity_registry_enabled_by_default")
-async def test_switch_direct_entry_to_rdusb_and_back(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_switch_direct_entry_to_rdusb_and_back(
+    hass: HomeAssistant, sim: MeterSim, rdusb: RdUsbSim
+) -> None:
+    # The direct link must be released before rd-usb is contacted for the meter.
+    links_open_at_connect: list[bool] = []
+    real_factory = rdusb.sockets.__call__
+
+    def factory(**kwargs: object) -> FakeSocket:
+        socket = real_factory(**kwargs)
+        connect = socket.connect
+
+        async def checked_connect(url: str, **options: Any) -> None:  # noqa: ANN401 - pass-through.
+            links_open_at_connect.append(any(link.is_open for link in sim.links))
+            await connect(url, **options)
+
+        socket.connect = checked_connect  # type: ignore[method-assign]
+        return socket
+
+    rdusb_factory = patch(
+        "custom_components.ruideng_usb_meter.protocol.rdusb.socketio.AsyncClient", factory
+    )
+    rdusb_factory.start()
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="serial_/dev/ttyUSB0",
@@ -491,6 +520,8 @@ async def test_switch_direct_entry_to_rdusb_and_back(hass: HomeAssistant, rdusb:
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.data[CONF_TRANSPORT] == Transport.RDUSB
     assert entry.data[CONF_DIRECT_TRANSPORT] == Transport.SERIAL
+    rdusb_factory.stop()
+    assert links_open_at_connect == [False]
     assert entry.state is ConfigEntryState.LOADED
 
     await rdusb.sockets.last.fire("update", update_payload(voltage=5.2))

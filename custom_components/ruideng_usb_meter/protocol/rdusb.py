@@ -44,6 +44,14 @@ _VERSION_SELECT = re.compile(r'<select[^>]*name="version"[^>]*>(.*?)</select>', 
 _RATE_SELECT = re.compile(r'<select[^>]*name="rate"[^>]*>(.*?)</select>', re.DOTALL)
 _SELECTED_OPTION = re.compile(r'<option value="([^"]+)"\s+selected')
 _NAME_INPUT = re.compile(r'name="name"\s+value="([^"]*)"')
+# rd-usb renders its configured addresses even in hidden sections ("Setup" when none is set).
+_HEX = r"[0-9A-Fa-f]{2}"
+_MAC = rf"{_HEX}(?::{_HEX}){{5}}"
+_RFCOMM_ADDRESS = re.compile(rf"data-rfcomm[^>]*>\s*<a[^>]*>\s*({_MAC})\s*<")
+_BLE_ADDRESS = re.compile(rf"data-ble[^>]*>\s*<a[^>]*>\s*({_MAC})\s*<")
+_PORT_INPUT = re.compile(r'name="port"\s+value="([^"]*)"')
+# rd-usb at 1 s timed out continuously over a weak RFCOMM link (-80 dBm); 2 s worked.
+MIN_OPEN_RATE: Final = 2.0
 _STATUS = re.compile(r'id="status"\s*>\s*([^<]*?)\s*<')
 _PREFIX = re.compile(r"appPrefix\s*=\s*'([^']*)'")
 _DATA_LINES = re.compile(r"^\+(-?[\d.]+) / -(-?[\d.]+) V$")
@@ -81,6 +89,30 @@ class RdUsbServerInfo:
     prefix: str
     rate: float = 1.0
     session_name: str | None = None
+    rfcomm_address: str | None = None
+    ble_address: str | None = None
+    port: str | None = None
+
+    @property
+    def meter_address(self) -> str | None:
+        """Bluetooth address of the meter rd-usb is set up for, when the page shows it.
+
+        UM variants (also ``-Serial``, typically ``/dev/rfcommN`` bound to that MAC) use the
+        RFCOMM address; the TC66C uses the BLE address; ``TC66C-USB`` has none.
+        """
+        if self.model.startswith("UM"):
+            return self.rfcomm_address
+        if self.model == "TC66C" and self.version == "TC66C":
+            return self.ble_address
+        return None
+
+    def holds(self, address: str) -> bool:
+        """Whether rd-usb has, or is opening, a session with the meter at ``address``."""
+        return (
+            self.status in {RdUsbStatus.CONNECTED, RdUsbStatus.CONNECTING}
+            and self.meter_address is not None
+            and self.meter_address == address.upper()
+        )
 
     @property
     def model(self) -> str:
@@ -147,7 +179,17 @@ def parse_index(page: str) -> RdUsbServerInfo:
         prefix=prefix.group(1) if prefix else "/",
         rate=_parse_rate(page),
         session_name=html.unescape(name.group(1)) if name and name.group(1) else None,
+        rfcomm_address=_first(_RFCOMM_ADDRESS, page, upper=True),
+        ble_address=_first(_BLE_ADDRESS, page, upper=True),
+        port=_first(_PORT_INPUT, page, upper=False),
     )
+
+
+def _first(pattern: re.Pattern[str], page: str, *, upper: bool) -> str | None:
+    match = pattern.search(page)
+    if match is None or not match.group(1):
+        return None
+    return match.group(1).upper() if upper else match.group(1)
 
 
 def _number(graph: dict[str, object], key: str) -> float:
@@ -368,7 +410,7 @@ class RdUsbClient:
             {
                 "version": version,
                 "name": info.session_name or fallback_session_name,
-                "rate": info.rate,
+                "rate": max(info.rate, MIN_OPEN_RATE),
             },
         )
 

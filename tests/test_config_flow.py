@@ -15,6 +15,7 @@ from custom_components.ruideng_usb_meter.const import (
     CONF_CHANNEL,
     CONF_FAMILY,
     CONF_MODEL,
+    CONF_RELEASE_RDUSB,
     CONF_SCAN_INTERVAL,
     CONF_TRANSPORT,
     DOMAIN,
@@ -232,13 +233,17 @@ async def test_options_adapter_for_rfcomm(hass: HomeAssistant) -> None:
         flow_id, {CONF_SCAN_INTERVAL: 10, CONF_ADAPTER: "2c-cf-67-00-00-01"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {CONF_SCAN_INTERVAL: 10, CONF_ADAPTER: "2C:CF:67:00:00:01"}
+    assert entry.options == {
+        CONF_SCAN_INTERVAL: 10,
+        CONF_ADAPTER: "2C:CF:67:00:00:01",
+        CONF_RELEASE_RDUSB: True,
+    }
     # Clearing the field drops the binding again.
     flow_id = await _settings(hass, entry)
     await hass.config_entries.options.async_configure(
         flow_id, {CONF_SCAN_INTERVAL: 10, CONF_ADAPTER: ""}
     )
-    assert entry.options == {CONF_SCAN_INTERVAL: 10}
+    assert entry.options == {CONF_SCAN_INTERVAL: 10, CONF_RELEASE_RDUSB: True}
 
 
 async def test_options_adapter_only_for_rfcomm(hass: HomeAssistant) -> None:

@@ -101,6 +101,33 @@ device, its entity IDs and their history all stay the same. Entities rd-usb cann
 unavailable until the entry switches back. An entry created from an rd-usb server has no direct
 settings to switch back to.
 
+### One connection per meter
+
+UM meters accept exactly one RFCOMM link and the TC66C one BLE link, so the integration makes
+sure each meter has exactly one active path:
+
+- **One entry per meter.** Adding a meter that another entry already reads, directly or through
+  rd-usb, aborts with *already configured* (matched by MAC; rd-usb entries store the MAC their
+  server shows). Use the transport switch in the entry's options instead.
+- **rd-usb is released before a direct connect** (option *Release rd-usb sessions before
+  connecting directly*, on by default, Bluetooth entries). On setup, reload, a switch back to
+  direct and, after failed polls, at most once a minute, the integration asks every rd-usb server
+  it knows (entries, also from before a switch, and servers found by mDNS or the Supervisor)
+  whether it holds the meter. A holder gets `close` and must report *Disconnected* within 15 s.
+  If it does not, the integration does not fight: the entry stays unavailable and a repair issue
+  names the holder.
+  - rd-usb's start page shows the configured RFCOMM and BLE addresses, even for the `-Serial`
+    variants. It does not show which MAC a `/dev/rfcommN` port is bound to, so a `-Serial` session
+    is matched by the RFCOMM address rd-usb has configured. Serial-port entries have no MAC and
+    are not matched.
+- **Switching to rd-usb** reloads the entry, which disconnects the direct link before the rd-usb
+  client connects. The *Connected via rd-usb* switch only exists in rd-usb mode, so it never
+  competes with a direct link of the same entry. Sessions it opens use a rate of at least 2 s: at
+  1 s, rd-usb timed out continuously on a weak (-80 dBm) RFCOMM link.
+- **Busy detection.** A direct RFCOMM connect refused with `EBUSY`, `ECONNREFUSED` or host-down
+  within 10 minutes of a working connection logs one warning that another client probably holds
+  the meter. Retries keep the normal backoff.
+
 ## rd-usb discovery contract
 
 rd-usb itself advertises nothing. Discovery works when the rd-usb host or the add-on announces it

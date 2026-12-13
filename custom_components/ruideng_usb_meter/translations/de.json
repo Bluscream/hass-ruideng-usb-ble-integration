@@ -89,11 +89,13 @@
       "settings": {
         "data": {
           "scan_interval": "Abfrageintervall",
-          "adapter": "Bluetooth-Adapter (MAC)"
+          "adapter": "Bluetooth-Adapter (MAC)",
+          "release_rdusb": "rd-usb-Sitzungen vor direkter Verbindung beenden"
         },
         "title": "Einstellungen",
         "data_description": {
-          "adapter": "Optional. Die MAC des lokalen Adapters, über den verbunden wird, z. B. die des USB-Sticks. Leer lässt den Host wählen."
+          "adapter": "Optional. Die MAC des lokalen Adapters, über den verbunden wird, z. B. die des USB-Sticks. Leer lässt den Host wählen.",
+          "release_rdusb": "Vor dem Verbinden jeden bekannten rd-usb-Server bitten, eine Sitzung mit diesem Messgerät zu schließen. Das Messgerät erlaubt nur eine Verbindung gleichzeitig."
         }
       },
       "use_rdusb": {
@@ -242,6 +244,15 @@
     },
     "rdusb_unreachable": {
       "message": "Der rd-usb-Server ist nicht erreichbar: {error}"
+    },
+    "meter_held": {
+      "message": "Das Messgerät wird von rd-usb unter {holder} belegt und wurde nicht freigegeben."
+    }
+  },
+  "issues": {
+    "meter_held": {
+      "title": "{meter} ist durch eine andere rd-usb-Sitzung belegt",
+      "description": "rd-usb unter {holder} ist mit {meter} verbunden und hat die Sitzung auf Anfrage nicht geschlossen. Das Messgerät erlaubt nur eine Verbindung, daher verbindet Home Assistant sich erst direkt, wenn es frei ist. Trenne es in rd-usb oder stelle diesen Eintrag in den Optionen auf rd-usb um."
     }
   }
 }

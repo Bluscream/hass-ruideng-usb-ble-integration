@@ -19,6 +19,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_ADDRESS, CONF_PORT
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -48,6 +49,7 @@ from .const import (
 from .coordinator import build_meter
 from .flow_helpers import normalize_mac, normalize_rdusb_url, probe_rdusb, rdusb_unique_id
 from .options_flow import RdTechOptionsFlow
+from .ownership import remember_server
 from .protocol.errors import RdTechError
 from .protocol.rdusb import RdUsbServerInfo
 from .protocol.tc import TcReading
@@ -83,6 +85,7 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         """Start with nothing discovered."""
         self._discovery: BluetoothServiceInfoBleak | None = None
         self._rdusb_url: URL | None = None
+        self._rdusb_address: str | None = None
 
     @staticmethod
     @callback
@@ -176,6 +179,7 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def _create_ble_entry(self, info: BluetoothServiceInfoBleak) -> ConfigFlowResult | None:
+        self._abort_if_meter_configured(info.address)
         data: dict[str, Any] = {
             CONF_TRANSPORT: Transport.BLE,
             CONF_FAMILY: Family.TC66,
@@ -196,6 +200,7 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 await self.async_set_unique_id(address, raise_on_progress=False)
                 self._abort_if_unique_id_configured()
+                self._abort_if_meter_configured(address)
                 data: dict[str, Any] = {
                     CONF_TRANSPORT: Transport.RFCOMM,
                     CONF_FAMILY: Family.UM,
@@ -351,6 +356,8 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         if existing is not None and existing.source == self.source and url.host is not None:
             current = URL(str(existing.data[CONF_RDUSB_URL]))
             updates = {CONF_RDUSB_URL: str(current.with_host(url.host).with_port(url.port))}
+        # Known even if no entry is made, so direct entries can ask it to release a meter.
+        remember_server(self.hass, str(url))
         self._abort_if_unique_id_configured(updates=updates, reload_on_update=False)
         self._async_abort_entries_match({CONF_RDUSB_URL: str(url)})
         self._rdusb_url = url
@@ -377,6 +384,10 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def _finish_rdusb(self, url: URL, info: RdUsbServerInfo) -> ConfigFlowResult:
+        self._rdusb_address = info.meter_address
+        if self._rdusb_address is not None:
+            # One entry per meter: switch an existing entry to rd-usb in its options instead.
+            self._abort_if_meter_configured(self._rdusb_address)
         if info.model:
             return self._create_rdusb_entry(url, info.model)
         # The start page names no meter type, so the user says which meter rd-usb reads.
@@ -410,8 +421,16 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_FAMILY: Family.TC66 if model.startswith("TC") else Family.UM,
                 CONF_MODEL: model,
                 CONF_RDUSB_URL: str(url),
+                **({CONF_ADDRESS: self._rdusb_address} if self._rdusb_address else {}),
             },
         )
+
+    def _abort_if_meter_configured(self, address: str) -> None:
+        """Abort when any entry, direct or via rd-usb, already reads the meter at ``address``."""
+        for entry in self._async_current_entries(include_ignore=False):
+            if address in {entry.unique_id, entry.data.get(CONF_ADDRESS)}:
+                reason = "already_configured"
+                raise AbortFlow(reason)
 
 
 def _url_path(path: object) -> str:

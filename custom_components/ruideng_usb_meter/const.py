@@ -15,6 +15,9 @@ CONF_MODEL: Final = "model"
 CONF_SCAN_INTERVAL: Final = "scan_interval"
 # Local Bluetooth adapter address an RFCOMM link binds to (option; empty = kernel's choice).
 CONF_ADAPTER: Final = "adapter"
+# Close an rd-usb session holding the meter before connecting to it directly.
+CONF_RELEASE_RDUSB: Final = "release_rdusb"
+DEFAULT_RELEASE_RDUSB: Final = True
 
 DEFAULT_CHANNEL: Final = 1
 DEFAULT_SCAN_INTERVAL: Final = 5

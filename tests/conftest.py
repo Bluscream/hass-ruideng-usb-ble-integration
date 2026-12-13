@@ -28,6 +28,7 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
 def fast_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep failure paths quick."""
     monkeypatch.setattr(meters, "RESPONSE_TIMEOUT", 0.2)
+    monkeypatch.setattr(meters, "UM_RESPONSE_TIMEOUT", 0.2)
     monkeypatch.setattr(meters, "UM_COMMAND_SETTLE", 0)
 
 

@@ -26,6 +26,8 @@ from .um import FRAME_LENGTH, UmCommand, UmReading, find_frame_start, parse_fram
 _LOGGER = logging.getLogger(__name__)
 
 RESPONSE_TIMEOUT: Final = 5.0
+# Seen live: at -80 dBm one UM34C frame over RFCOMM took 4.2 s to arrive.
+UM_RESPONSE_TIMEOUT: Final = 12.0
 # The UM firmware ignores a poll that arrives too soon after another command.
 UM_COMMAND_SETTLE: Final = 0.2
 
@@ -89,7 +91,7 @@ class UmMeter(_StreamMeter):
         self._link.discard_input()
         self._link.write(UmCommand.REQUEST_DATA)
         buffer = bytearray()
-        deadline = time.monotonic() + RESPONSE_TIMEOUT
+        deadline = time.monotonic() + UM_RESPONSE_TIMEOUT
         while time.monotonic() < deadline:
             buffer += self._link.read(FRAME_LENGTH)
             start = find_frame_start(buffer)
@@ -103,7 +105,7 @@ class UmMeter(_StreamMeter):
             except FrameError as err:
                 _LOGGER.debug("Skipping a corrupted UM frame: %s", err)
                 del buffer[: start + 1]
-        msg = f"No complete UM frame within {RESPONSE_TIMEOUT:.0f} s ({len(buffer)} bytes received)"
+        msg = f"No complete UM frame within {UM_RESPONSE_TIMEOUT:.0f} s ({len(buffer)} bytes received)"
         raise TransportError(msg)
 
 
