@@ -189,7 +189,7 @@ def build_rdusb_runtime(hass: HomeAssistant, entry: ConfigEntry) -> RdUsbRuntime
             hass, coordinator.async_refresh(), f"{DOMAIN} rd-usb refresh"
         )
 
-    client.add_listener(pushed)
+    entry.async_on_unload(client.add_listener(pushed))
     return RdUsbRuntime(client, coordinator, Family(str(entry.data[CONF_FAMILY])))
 
 

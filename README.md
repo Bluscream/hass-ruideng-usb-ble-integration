@@ -113,8 +113,8 @@ meter type, setup asks which meter it is.
 The *Connected via rd-usb* switch sends rd-usb's `open` with the meter type, session name and rate
 currently on rd-usb's page, and **rd-usb stores what it receives**. A rate below 2 s is raised to
 2 s (at 1 s, rd-usb timed out continuously on a weak RFCOMM link). When rd-usb's page marks no
-meter type and rd-usb has a serial port set (a `-Serial` variant), the switch refuses rather than
-move rd-usb to Bluetooth. Turning the switch off closes rd-usb's session; if something outside
+meter type, the entry's model is sent, as its `-Serial` variant when rd-usb has a serial port set
+(so rd-usb stays on that port); if rd-usb offers no such option, the switch refuses. Turning the switch off closes rd-usb's session; if something outside
 Home Assistant reopens it within 3 s, the service call fails and a repair issue names the server.
 
 ## Entities
@@ -167,11 +167,12 @@ exactly like their direct-mode counterparts.
   type, or the entry's model; the `-Serial` variant when rd-usb has a serial port set) and must
   report *Connected* within 30 s. If it does not, the step fails with the reason and the entry
   stays direct.
-- *Switch back to the direct connection* returns it to the settings it had before. It first
+- *Connect directly instead* on an entry that was direct before returns it to the settings it
+  had then. It first
   closes rd-usb's session, including on the entry's own server when its page shows no MAC (the
   add-on's serial bridge), and reads the meter once directly. If that fails, the step shows why
   and rd-usb is asked to reopen the meter.
-- *Connect directly instead* (entries created from an rd-usb server) asks for the direct
+- *Connect directly instead* on an entry created from an rd-usb server asks for the direct
   connection (Bluetooth classic, BLE or serial; the MAC is prefilled from rd-usb), frees the meter
   from rd-usb, checks that it answers and then switches.
 

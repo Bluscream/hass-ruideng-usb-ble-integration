@@ -5,7 +5,15 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
 from custom_components.ruideng_usb_meter.protocol import tc, um
+
+
+def encrypt(plain: bytes | bytearray) -> bytes:
+    """Encrypt a 192-byte payload the way the meter does, to build test frames."""
+    encryptor = Cipher(algorithms.AES(tc.AES_KEY), modes.ECB()).encryptor()  # noqa: S305 - the meter's fixed protocol.
+    return encryptor.update(bytes(plain)) + encryptor.finalize()
 
 
 @dataclass(slots=True)
@@ -113,4 +121,4 @@ def tc_plain(fields: TcFields | None = None) -> bytes:
 
 def tc_response(fields: TcFields | None = None) -> bytes:
     """Build the encrypted response as the meter sends it."""
-    return tc.encrypt(tc_plain(fields))
+    return encrypt(tc_plain(fields))

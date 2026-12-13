@@ -95,12 +95,6 @@ def decrypt(raw: bytes | bytearray) -> bytes:
     return decryptor.update(bytes(raw)) + decryptor.finalize()
 
 
-def encrypt(plain: bytes | bytearray) -> bytes:
-    """Encrypt a 192-byte payload the way the meter does; used to build test frames."""
-    encryptor = Cipher(algorithms.AES(AES_KEY), modes.ECB()).encryptor()  # noqa: S305 - see decrypt().
-    return encryptor.update(bytes(plain)) + encryptor.finalize()
-
-
 def _u32(data: bytes, offset: int) -> int:
     value: int = _U32.unpack_from(data, offset)[0]
     return value

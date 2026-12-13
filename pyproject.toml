@@ -55,3 +55,5 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# A hung await fails the test instead of the whole run (pytest-timeout).
+timeout = 60

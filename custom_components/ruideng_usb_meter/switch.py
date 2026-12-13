@@ -82,6 +82,9 @@ class RdUsbConnectedSwitch(RdTechEntity[RdUsbReading], SwitchEntity):
         """
         entry = self.coordinator.config_entry
         async_clear_issue(self.hass, entry)
+        if not self.is_on:
+            # Nothing to close; do not wait out the retake window for nothing.
+            return
         # Listen before sending: rd-usb may report the close and the retake in one burst.
         watch = _StatusWatch(self._client)
         try:

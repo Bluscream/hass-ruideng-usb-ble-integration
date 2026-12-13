@@ -31,7 +31,7 @@ from .protocol.rdusb import RdUsbReading
 from .protocol.tc import GROUP_COUNT as TC_GROUP_COUNT
 from .protocol.tc import TcReading
 from .protocol.um import GROUP_COUNT as UM_GROUP_COUNT
-from .protocol.um import ChargingMode, UmModel, UmReading
+from .protocol.um import ChargingMode, DataGroup, UmModel, UmReading
 
 PARALLEL_UPDATES = 0
 
@@ -161,6 +161,13 @@ def _group[R: UmReading | TcReading](index: int) -> list[RdSensorDescription[R]]
     ]
 
 
+def _selected(reading: UmReading) -> DataGroup | None:
+    """Return the selected data group, or None for an index the meter should not send."""
+    if 0 <= reading.selected_group < len(reading.groups):
+        return reading.groups[reading.selected_group]
+    return None
+
+
 UM_SPECIFIC: tuple[RdSensorDescription[UmReading], ...] = (
     RdSensorDescription[UmReading](
         key="temperature_f",
@@ -184,14 +191,14 @@ UM_SPECIFIC: tuple[RdSensorDescription[UmReading], ...] = (
         key="selected_group_charge",
         translation_key="selected_group_charge",
         native_unit_of_measurement=MILLIAMPERE_HOUR,
-        value_fn=lambda r: r.groups[r.selected_group].charge_mah,
+        value_fn=lambda r: g.charge_mah if (g := _selected(r)) else None,
     ),
     RdSensorDescription[UmReading](
         key="selected_group_energy",
         translation_key="selected_group_energy",
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.MILLIWATT_HOUR,
-        value_fn=lambda r: r.groups[r.selected_group].energy_mwh,
+        value_fn=lambda r: g.energy_mwh if (g := _selected(r)) else None,
     ),
     _charge("record_charge", "record_charge", lambda r: r.record_charge_mah),
     _energy("record_energy", "record_energy", lambda r: r.record_energy_mwh),

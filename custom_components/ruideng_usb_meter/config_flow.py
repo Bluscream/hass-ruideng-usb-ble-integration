@@ -357,8 +357,11 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_hassio(self, discovery_info: HassioServiceInfo) -> ConfigFlowResult:
         """Handle the rd-usb add-on announced by the Supervisor."""
         config = discovery_info.config
-        host = str(config["host"])
-        port = int(config["port"])
+        try:
+            host = str(config["host"])
+            port = int(config["port"])
+        except KeyError, TypeError, ValueError:
+            return self.async_abort(reason="not_supported")
         path = _url_path(config.get("path"))
         url = URL.build(scheme="http", host=host, port=port, path=path)
         return await self._async_discovered_rdusb(

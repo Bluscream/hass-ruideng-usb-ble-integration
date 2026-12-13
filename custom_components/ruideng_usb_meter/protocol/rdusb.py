@@ -55,7 +55,8 @@ _PORT_INPUT = re.compile(r'name="port"\s+value="([^"]*)"')
 MIN_OPEN_RATE: Final = 2.0
 _STATUS = re.compile(r'id="status"\s*>\s*([^<]*?)\s*<')
 _PREFIX = re.compile(r"appPrefix\s*=\s*'([^']*)'")
-_DATA_LINES = re.compile(r"^\+(-?[\d.]+) / -(-?[\d.]+) V$")
+_NUM = r"-?\d+(?:\.\d+)?"
+_DATA_LINES = re.compile(rf"^\+({_NUM}) / -({_NUM}) V$")
 
 # rd-usb's names from interfaces/um.py ``UmInterface.modes``.
 _MODES: Final[dict[str, ChargingMode]] = {
@@ -354,7 +355,13 @@ class RdUsbClient:
     def add_listener(self, listener: Listener) -> Callable[[], None]:
         """Call ``listener`` after every update or status change; returns the remover."""
         self._listeners.append(listener)
-        return lambda: self._listeners.remove(listener)
+
+        def remove() -> None:
+            # Removing twice (unload after a manual remove) is harmless.
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return remove
 
     async def fetch_info(self) -> RdUsbServerInfo:
         """Read the start page; also used by the config flow to validate a URL."""
@@ -470,8 +477,9 @@ class RdUsbClient:
             msg = f"Sending {event!r} to rd-usb failed: {err}"
             raise TransportError(msg) from err
 
-    def _status_handler(self, status: RdUsbStatus) -> Callable[[], None]:
-        def handler() -> None:
+    def _status_handler(self, status: RdUsbStatus) -> Callable[..., None]:
+        def handler(*_args: object) -> None:
+            # rd-usb sends no payload today; tolerate one rather than raise in python-socketio.
             self.status = status
             self._notify()
 

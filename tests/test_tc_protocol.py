@@ -7,7 +7,7 @@ import pytest
 from custom_components.ruideng_usb_meter.protocol import tc
 from custom_components.ruideng_usb_meter.protocol.errors import FrameError
 
-from .frames import TcFields, tc_plain, tc_response
+from .frames import TcFields, encrypt, tc_plain, tc_response
 
 
 def test_crc16_modbus_check_value() -> None:
@@ -21,8 +21,8 @@ def test_key_matches_published_key() -> None:
 
 def test_decrypt_round_trip() -> None:
     plain = tc_plain()
-    assert tc.decrypt(tc.encrypt(plain)) == plain
-    assert tc.encrypt(plain) != plain
+    assert tc.decrypt(encrypt(plain)) == plain
+    assert encrypt(plain) != plain
 
 
 def test_decode_all_fields() -> None:
@@ -49,14 +49,14 @@ def test_crc_mismatch_rejected() -> None:
     plain = bytearray(tc_plain())
     plain[50] ^= 0xFF
     with pytest.raises(FrameError, match="CRC"):
-        tc.parse_response(tc.encrypt(plain))
+        tc.parse_response(encrypt(plain))
 
 
 def test_wrong_header_rejected() -> None:
     plain = bytearray(tc_plain())
     plain[64:68] = b"pacX"
     with pytest.raises(FrameError, match="does not start with"):
-        tc.parse_response(tc.encrypt(plain))
+        tc.parse_response(encrypt(plain))
 
 
 @pytest.mark.parametrize("length", [0, 191, 193])
