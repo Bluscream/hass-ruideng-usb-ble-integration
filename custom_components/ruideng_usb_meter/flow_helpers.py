@@ -11,11 +11,11 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from yarl import URL
 
-from .const import CONF_RDUSB_URL, Family
+from .const import CONF_RDUSB_URL, CONF_TRANSPORT, Family
 from .coordinator import build_meter, build_rdusb_client
 from .ownership import MeterHeldError, async_release_address, async_release_server
 from .protocol.errors import RdTechError
-from .protocol.rdusb import RdUsbServerInfo
+from .protocol.rdusb import RdUsbServerInfo, redact
 from .protocol.tc import TcReading
 from .protocol.um import UmReading
 
@@ -31,7 +31,8 @@ def normalize_rdusb_url(text: str) -> URL | None:
         url = URL(text)
     except ValueError:
         return None
-    if url.scheme not in {"http", "https"} or not url.host:
+    # Credentials would pass the page probe but never reach Socket.IO (it connects to origin()).
+    if url.scheme not in {"http", "https"} or not url.host or url.user or url.password:
         return None
     return url.with_path(url.path.rstrip("/") + "/").with_query(None).with_fragment(None)
 
@@ -115,7 +116,7 @@ async def probe_direct(hass: HomeAssistant, data: dict[str, Any]) -> DirectProbe
     try:
         return DirectProbe(reading=await meter.read())
     except RdTechError as err:
-        _LOGGER.debug("Probe of %s failed: %s", data, err)
+        _LOGGER.debug("Probe over %s failed: %s", data.get(CONF_TRANSPORT), err)
         return DirectProbe()
     finally:
         await meter.close()
@@ -126,5 +127,5 @@ async def probe_rdusb(hass: HomeAssistant, url: URL) -> RdUsbServerInfo | None:
     try:
         return await build_rdusb_client(hass, str(url)).fetch_info()
     except RdTechError as err:
-        _LOGGER.debug("rd-usb probe of %s failed: %s", url, err)
+        _LOGGER.debug("rd-usb probe of %s failed: %s", redact(url), err)
         return None

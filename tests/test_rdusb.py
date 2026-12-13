@@ -35,7 +35,7 @@ from custom_components.ruideng_usb_meter.const import (
 )
 from custom_components.ruideng_usb_meter.ownership import issue_id
 from custom_components.ruideng_usb_meter.protocol.errors import RdTechError, TransportError
-from custom_components.ruideng_usb_meter.protocol.rdusb import RdUsbClient, RdUsbStatus
+from custom_components.ruideng_usb_meter.protocol.rdusb import RdUsbClient, RdUsbStatus, parse_index
 
 from .conftest import RDUSB_BASE, RdUsbSim
 from .rdusb_fakes import (
@@ -243,6 +243,16 @@ async def test_page_without_selected_model_asks_for_it(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_MODEL] == "UM34C"
     assert result["data"][CONF_FAMILY] == Family.UM
+    # The page marks no meter type, but its RFCOMM address still identifies the meter.
+    assert result["data"][CONF_ADDRESS] == "00:16:A6:00:1C:E3"
+
+
+def test_live_page_without_marked_type_still_names_meter() -> None:
+    info = parse_index(LIVE_INDEX)
+    assert info.version is None
+    assert info.meter_address == "00:16:A6:00:1C:E3"
+    assert info.holds("00:16:a6:00:1c:e3")
+    assert info.address_for("TC66C") is None
 
 
 async def test_live_server_updates_feed_entities(hass: HomeAssistant, rdusb: RdUsbSim) -> None:

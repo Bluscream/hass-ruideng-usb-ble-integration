@@ -101,11 +101,19 @@ class RdUsbServerInfo:
         """Bluetooth address of the meter rd-usb is set up for, when the page shows it.
 
         UM variants (also ``-Serial``, typically ``/dev/rfcommN`` bound to that MAC) use the
-        RFCOMM address; the TC66C uses the BLE address; ``TC66C-USB`` has none.
+        RFCOMM address; the TC66C uses the BLE address; ``TC66C-USB`` has none. When the page
+        marks no meter type (seen live with ``UM34C Serial``), the one configured address is used.
         """
-        if self.model.startswith("UM"):
+        if not self.version:
+            return self.rfcomm_address or self.ble_address
+        return self.address_for(self.version)
+
+    def address_for(self, version: str) -> str | None:
+        """Return the address rd-usb would use for meter type ``version`` (e.g. a user's pick)."""
+        model = model_of(version)
+        if model.startswith("UM"):
             return self.rfcomm_address
-        if self.model == "TC66C" and self.version == "TC66C":
+        if model == "TC66C" and version.strip().upper() == "TC66C":
             return self.ble_address
         return None
 
@@ -128,14 +136,24 @@ class RdUsbServerInfo:
     @property
     def model(self) -> str:
         """Meter model: ``UM34C`` for ``UM34C``, ``UM34C-Serial`` and ``UM34C Serial``."""
-        if not self.version:
-            return ""
-        return re.split(r"[-\s]", self.version.strip(), maxsplit=1)[0].upper()
+        return model_of(self.version or "")
 
     @property
     def is_tc66(self) -> bool:
         """Whether the configured meter is a TC66/TC66C."""
-        return self.model.startswith("TC")
+        return is_tc_model(self.model)
+
+
+def model_of(version: str) -> str:
+    """Return the meter model of an rd-usb meter type: ``UM34C`` for ``UM34C-Serial``."""
+    if not version.strip():
+        return ""
+    return re.split(r"[-\s]", version.strip(), maxsplit=1)[0].upper()
+
+
+def is_tc_model(model: str) -> bool:
+    """Whether ``model`` (``TC66``, ``TC66C``, ``UM34C``, ...) speaks the TC66 protocol."""
+    return model.upper().startswith("TC")
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,9 +267,7 @@ def parse_update(payload: object, model: str) -> RdUsbReading:
         data_plus=float(lines.group(1)) if lines else None,
         data_minus=float(lines.group(2)) if lines else None,
         charging_mode=(
-            None
-            if model.startswith("TC") or mode is None
-            else _MODES.get(mode, ChargingMode.UNKNOWN)
+            None if is_tc_model(model) or mode is None else _MODES.get(mode, ChargingMode.UNKNOWN)
         ),
     )
 

@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from unittest.mock import patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_ADDRESS, CONF_PORT, STATE_UNAVAILABLE
+from homeassistant.const import (
+    CONF_ADDRESS,
+    CONF_PORT,
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -251,6 +257,33 @@ async def test_unload_closes_link(hass: HomeAssistant, sim: MeterSim) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED
     assert not sim.links[-1].is_open
+
+
+async def test_ha_stop_closes_link_and_stops_polling(hass: HomeAssistant, sim: MeterSim) -> None:
+    entry = await _setup(hass, Family.UM, "um25c")
+    assert sim.links[-1].opens == 1
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert not sim.links[-1].is_open
+    links = len(sim.links)
+    opens = sim.links[-1].opens
+    # No later poll reopens the meter during shutdown.
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(sim.links) == links
+    assert sim.links[-1].opens == opens
+    assert not sim.links[-1].is_open
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_link_closed_when_platform_setup_fails(hass: HomeAssistant, sim: MeterSim) -> None:
+    with patch.object(
+        hass.config_entries, "async_forward_entry_setups", side_effect=RuntimeError("boom")
+    ):
+        entry = await _setup(hass, Family.UM, "um25c")
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert sim.links
+    assert all(not link.is_open for link in sim.links)
 
 
 async def test_tc66_serial(hass: HomeAssistant, sim: MeterSim) -> None:

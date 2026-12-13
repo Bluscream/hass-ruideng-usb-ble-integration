@@ -43,11 +43,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: RdTechConfigEntry) -> bo
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     async def _async_stop(_event: Event) -> None:
-        # Release BLE/RFCOMM/serial before shutdown so the next start finds the meter free.
+        # Stop polling first, or the next poll reopens the link just closed; then release
+        # BLE/RFCOMM/serial so the next start finds the meter free.
+        await entry.runtime_data.coordinator.async_shutdown()
         await entry.runtime_data.async_close()
 
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop))
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        await entry.runtime_data.async_close()
+        raise
     return True
 
 
@@ -65,15 +71,20 @@ async def _async_setup_direct(hass: HomeAssistant, entry: RdTechConfigEntry) -> 
     async def check_holder() -> None:
         await async_check_holder(hass, entry)
 
+    def recovered() -> None:
+        async_clear_issue(hass, entry)
+
     meter = build_meter(hass, entry.data, entry.options)
     runtime: UmRuntime | TcRuntime
     if isinstance(meter, UmMeter):
-        runtime = UmRuntime(meter, RdTechCoordinator(hass, entry, meter, check_holder))
+        runtime = UmRuntime(meter, RdTechCoordinator(hass, entry, meter, check_holder, recovered))
     else:
-        runtime = TcRuntime(meter, RdTechCoordinator(hass, entry, meter, check_holder))
+        runtime = TcRuntime(meter, RdTechCoordinator(hass, entry, meter, check_holder, recovered))
+    # Close the link whenever setup does not finish (not ready, cancelled, a platform failing),
+    # or the next attempt finds the meter busy with our own stale connection.
     try:
         await runtime.coordinator.async_config_entry_first_refresh()
-    except ConfigEntryNotReady:
+    except BaseException:
         await meter.close()
         raise
     entry.runtime_data = runtime
@@ -93,7 +104,11 @@ async def _async_setup_rdusb(hass: HomeAssistant, entry: RdTechConfigEntry) -> N
             translation_placeholders={"error": str(err)},
         ) from err
     # rd-usb may be idle; setup still succeeds so the connect switch can start it.
-    await runtime.coordinator.async_refresh()
+    try:
+        await runtime.coordinator.async_refresh()
+    except BaseException:
+        await runtime.client.stop()
+        raise
     entry.runtime_data = runtime
 
 

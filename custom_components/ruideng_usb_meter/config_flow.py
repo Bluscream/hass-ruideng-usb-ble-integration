@@ -57,7 +57,7 @@ from .flow_helpers import (
 )
 from .options_flow import RdTechOptionsFlow
 from .ownership import async_remember_server
-from .protocol.rdusb import RdUsbServerInfo
+from .protocol.rdusb import RdUsbServerInfo, is_tc_model
 from .protocol.tc import TcReading
 from .protocol.um import UmReading
 
@@ -92,6 +92,7 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovery: BluetoothServiceInfoBleak | None = None
         self._rdusb_url: URL | None = None
         self._rdusb_address: str | None = None
+        self._rdusb_info: RdUsbServerInfo | None = None
         # Form placeholders, e.g. the rd-usb server named by a held_by_rdusb error.
         self._placeholders: dict[str, str] = {"holder": ""}
 
@@ -306,18 +307,19 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             url = normalize_rdusb_url(str(user_input[CONF_RDUSB_URL]))
-            if url is None or url.host is None:
+            if url is None or url.host is None:  # host: narrows the type for mypy
                 errors[CONF_RDUSB_URL] = "invalid_url"
             else:
                 await self.async_set_unique_id(
                     rdusb_unique_id(url.host, url.port, url.path), raise_on_progress=False
                 )
-                self._abort_if_unique_id_configured(
-                    updates={CONF_RDUSB_URL: str(url)}, reload_on_update=False
-                )
                 self._async_abort_entries_match({CONF_RDUSB_URL: str(url)})
+                # Probe first: a typo must not overwrite the working URL of an existing entry.
                 info = await probe_rdusb(self.hass, url)
                 if info is not None:
+                    self._abort_if_unique_id_configured(
+                        updates={CONF_RDUSB_URL: str(url)}, reload_on_update=False
+                    )
                     return await self._finish_rdusb(url, info)
                 errors["base"] = "cannot_connect_rdusb"
         return self.async_show_form(
@@ -427,6 +429,7 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._create_rdusb_entry(url, info.model)
         # The start page names no meter type, so the user says which meter rd-usb reads.
         self._rdusb_url = url
+        self._rdusb_info = info
         return await self.async_step_rdusb_model()
 
     async def async_step_rdusb_model(
@@ -436,7 +439,13 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._rdusb_url is None:
             return self.async_abort(reason="no_devices_found")
         if user_input is not None:
-            return self._create_rdusb_entry(self._rdusb_url, str(user_input[CONF_MODEL]))
+            model = str(user_input[CONF_MODEL])
+            if self._rdusb_info is not None:
+                # The address rd-usb uses depends on the meter type the user just named.
+                self._rdusb_address = self._rdusb_info.address_for(model)
+                if self._rdusb_address is not None:
+                    self._abort_if_meter_configured(self._rdusb_address)
+            return self._create_rdusb_entry(self._rdusb_url, model)
         return self.async_show_form(
             step_id="rdusb_model",
             data_schema=probatio.Schema(
@@ -453,7 +462,7 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             title=f"{model} via rd-usb ({url.host})",
             data={
                 CONF_TRANSPORT: Transport.RDUSB,
-                CONF_FAMILY: Family.TC66 if model.startswith("TC") else Family.UM,
+                CONF_FAMILY: Family.TC66 if is_tc_model(model) else Family.UM,
                 CONF_MODEL: model,
                 CONF_RDUSB_URL: str(url),
                 **({CONF_ADDRESS: self._rdusb_address} if self._rdusb_address else {}),

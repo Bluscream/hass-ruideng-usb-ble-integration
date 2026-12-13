@@ -65,6 +65,7 @@ class RdTechCoordinator[R: Reading](DataUpdateCoordinator[R]):
         entry: ConfigEntry,
         meter: _Readable[R],
         check_holder: CheckHolder | None = None,
+        on_recovered: Callable[[], None] | None = None,
     ) -> None:
         """Poll ``meter``; after failures, ``check_holder`` reports another holder of it.
 
@@ -81,6 +82,7 @@ class RdTechCoordinator[R: Reading](DataUpdateCoordinator[R]):
         self._meter: _Readable[R] = meter
         self._check_holder = check_holder
         self._next_holder_check = 0.0
+        self._on_recovered = on_recovered
 
     async def _async_update_data(self) -> R:
         try:
@@ -91,13 +93,17 @@ class RdTechCoordinator[R: Reading](DataUpdateCoordinator[R]):
             ):
                 self._next_holder_check = time.monotonic() + HOLDER_RECHECK
                 await self._check_holder()
-            return await self._meter.read()
+            reading = await self._meter.read()
         except RdTechError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="poll_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
+        if not self.last_update_success and self._on_recovered is not None:
+            # The meter answers again: a repair issue naming an rd-usb holder no longer applies.
+            self._on_recovered()
+        return reading
 
     async def async_command(self, send: Callable[[], Awaitable[None]]) -> None:
         """Run a meter command, then refresh so entities show its effect."""

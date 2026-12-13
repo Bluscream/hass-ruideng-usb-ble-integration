@@ -53,7 +53,6 @@ from .flow_helpers import (
 )
 from .protocol.errors import RdTechError
 from .protocol.rdusb import RdUsbStatus
-from .protocol.tc import TcReading
 from .protocol.um import UmReading
 
 _LOGGER = logging.getLogger(__name__)
@@ -245,9 +244,10 @@ class RdTechOptionsFlow(OptionsFlow):
                 if reading is None:
                     errors["base"] = probe.error
                     placeholders.update(probe.placeholders)
-                elif isinstance(reading, TcReading) != (family is Family.TC66):
-                    errors["base"] = "rdusb_wrong_meter"
+                    # The probe may have closed rd-usb's session; give the meter back.
+                    await self._async_reopen_rdusb()
                 else:
+                    # build_meter picks the protocol by family, so the reading matches it.
                     model = reading.model.name if isinstance(reading, UmReading) else reading.model
                     new = {**data, **direct, CONF_MODEL: model or data[CONF_MODEL]}
                     new.pop(CONF_DIRECT_TRANSPORT, None)
@@ -314,7 +314,13 @@ class RdTechOptionsFlow(OptionsFlow):
         """
         entry = self.config_entry
         hass = self.hass
-        was_loaded = entry.state is ConfigEntryState.LOADED
+        if entry.state in {
+            ConfigEntryState.SETUP_IN_PROGRESS,
+            ConfigEntryState.UNLOAD_IN_PROGRESS,
+        }:
+            return "the entry is being set up or unloaded; try again in a moment"
+        # Set up again after a failure if it was meant to run (loaded, or retrying).
+        was_active = entry.state in {ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY}
         # Unloading closes the RFCOMM/BLE/serial link; the meter accepts only one connection.
         await hass.config_entries.async_unload(entry.entry_id)
         client = build_rdusb_client(hass, url, model_hint=str(entry.data.get(CONF_MODEL, "")))
@@ -342,7 +348,7 @@ class RdTechOptionsFlow(OptionsFlow):
             remove()
             await client.stop()
         _LOGGER.warning("Could not hand %s to rd-usb: %s", entry.title, error)
-        if was_loaded:
+        if was_active:
             await hass.config_entries.async_setup(entry.entry_id)
         return error
 

@@ -257,7 +257,7 @@ async def test_failed_poll_reports_holder_without_closing_it(
     # rd-usb lets go: the next check clears the issue.
     holder.status = RdUsbStatus.DISCONNECTED
     holder.sim.silent = False
-    coordinator._next_holder_check = 0
+    # The first successful read clears it, without waiting for the next holder check.
     await coordinator.async_refresh()
     assert _issue(hass, entry) is None
     assert coordinator.last_update_success
