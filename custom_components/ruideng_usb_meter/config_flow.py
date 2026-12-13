@@ -45,6 +45,7 @@ from .const import (
 )
 from .flow_helpers import (
     MAC_PATTERN,
+    async_same_server,
     meter_macs,
     normalize_mac,
     normalize_rdusb_url,
@@ -327,7 +328,7 @@ class RdTechConfigFlow(ReconfigureMixin, domain=DOMAIN):
                 await self.async_set_unique_id(
                     rdusb_unique_id(url.host, url.port, url.path), raise_on_progress=False
                 )
-                self._async_abort_entries_match({CONF_RDUSB_URL: str(url)})
+                await self._async_abort_if_server_configured(url)
                 # Probe first: a typo must not overwrite the working URL of an existing entry.
                 info = await probe_rdusb(self.hass, url)
                 if info is not None:
@@ -406,7 +407,7 @@ class RdTechConfigFlow(ReconfigureMixin, domain=DOMAIN):
         # Known even if no entry is made, so direct entries can ask it to release a meter.
         await async_remember_server(self.hass, str(url))
         self._abort_if_unique_id_configured(updates=updates, reload_on_update=False)
-        self._async_abort_entries_match({CONF_RDUSB_URL: str(url)})
+        await self._async_abort_if_server_configured(url)
         # Nothing to add when every meter the server announces is already set up.
         if meters and meters <= self._configured_macs():
             return self.async_abort(reason="already_configured")
@@ -485,6 +486,14 @@ class RdTechConfigFlow(ReconfigureMixin, domain=DOMAIN):
                 **({CONF_ADDRESS: self._rdusb_address} if self._rdusb_address else {}),
             },
         )
+
+    async def _async_abort_if_server_configured(self, url: URL) -> None:
+        """Abort when an entry already reads through this server, under any of its names."""
+        for entry in self._async_current_entries(include_ignore=False):
+            other = entry.data.get(CONF_RDUSB_URL)
+            if other and await async_same_server(self.hass, str(other), str(url)):
+                reason = "already_configured"
+                raise AbortFlow(reason)
 
     def _configured_macs(self) -> set[str]:
         """Return the MACs of every meter an entry reads, by any transport."""

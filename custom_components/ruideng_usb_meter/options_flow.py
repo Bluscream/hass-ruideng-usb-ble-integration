@@ -41,12 +41,12 @@ from .const import (
 )
 from .coordinator import RdUsbRuntime, build_rdusb_client
 from .flow_helpers import (
+    async_same_server,
     family_of,
     normalize_mac,
     normalize_rdusb_url,
     probe_direct,
     probe_rdusb,
-    same_server,
 )
 from .protocol.errors import RdTechError
 from .protocol.rdusb import RdUsbStatus
@@ -161,7 +161,7 @@ class RdTechOptionsFlow(OptionsFlow):
             ):
                 # A page naming no model or MAC is trusted to read this entry's meter.
                 errors["base"] = "rdusb_wrong_meter"
-            elif self._url_in_use(str(url)):
+            elif await self._url_in_use(str(url)):
                 errors["base"] = "rdusb_in_use"
             elif (error := await self._async_hand_over(str(url))) is not None:
                 errors["base"] = "rdusb_open_failed"
@@ -351,14 +351,18 @@ class RdTechOptionsFlow(OptionsFlow):
             await hass.config_entries.async_setup(entry.entry_id)
         return error
 
-    def _url_in_use(self, url: str) -> bool:
+    async def _url_in_use(self, url: str) -> bool:
         """Whether another entry already reads through the rd-usb server at ``url``."""
-        return any(
-            entry.entry_id != self.config_entry.entry_id
-            and entry.data.get(CONF_TRANSPORT) == Transport.RDUSB
-            and same_server(str(entry.data.get(CONF_RDUSB_URL, "")), url)
-            for entry in self.hass.config_entries.async_entries(DOMAIN)
-        )
+        for entry in self.hass.config_entries.async_entries(DOMAIN):
+            other = entry.data.get(CONF_RDUSB_URL)
+            if (
+                entry.entry_id != self.config_entry.entry_id
+                and entry.data.get(CONF_TRANSPORT) == Transport.RDUSB
+                and other
+                and await async_same_server(self.hass, str(other), url)
+            ):
+                return True
+        return False
 
     def _meter_in_other_entry(self, address: object) -> bool:
         """Whether another entry already reads the meter at ``address`` (any transport)."""

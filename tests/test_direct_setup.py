@@ -1,9 +1,12 @@
 """Options step direct_setup (entries created via rd-usb going direct) and server identity."""
 
+import socket
+from collections.abc import Generator
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import CONF_ADDRESS, CONF_MODEL, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -20,7 +23,7 @@ from custom_components.ruideng_usb_meter.const import (
     Family,
     Transport,
 )
-from custom_components.ruideng_usb_meter.flow_helpers import same_server
+from custom_components.ruideng_usb_meter.flow_helpers import async_same_server, same_server
 
 MAC = "00:16:A6:00:1C:E3"
 SERVER = "http://nas:5010/"
@@ -107,3 +110,47 @@ def test_same_server_ignores_case_port_and_slash() -> None:
     assert same_server("nas:5010", "http://nas:5010/")
     assert not same_server("http://nas:5010/", "http://nas:5011/")
     assert not same_server("http://nas:5010/a/", "http://nas:5010/b/")
+
+
+@pytest.fixture
+def dns(hass: HomeAssistant) -> Generator[list[str]]:
+    """Resolve nas/nas.local to 192.0.2.11; record every lookup."""
+    lookups: list[str] = []
+    table = {"nas": "192.0.2.11", "nas.local": "192.0.2.11"}
+
+    async def getaddrinfo(host: str, *_args: object, **_kwargs: object) -> list[Any]:
+        lookups.append(host)
+        if host not in table:
+            raise socket.gaierror
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (table[host], 0))]
+
+    with patch.object(hass.loop, "getaddrinfo", getaddrinfo):
+        yield lookups
+
+
+async def test_aliases_of_one_server_match(hass: HomeAssistant, dns: list[str]) -> None:
+    assert await async_same_server(hass, "http://nas:5010/", "http://192.0.2.11:5010/")
+    assert await async_same_server(hass, "http://nas.local:5010/", "nas:5010")
+    assert not await async_same_server(hass, "http://nas:5010/", "http://nas:5011/")
+    assert not await async_same_server(hass, "http://nas:5010/", "http://unknown:5010/")
+    # Each name is resolved once per run.
+    assert await async_same_server(hass, "http://nas:5010/", "http://nas.local:5010/")
+    assert sorted(dns) == ["nas", "nas.local", "unknown"]
+
+
+@pytest.mark.usefixtures("dns")
+async def test_manual_rdusb_url_alias_of_configured_server_aborts(hass: HomeAssistant) -> None:
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="rdusb_192.0.2.11:5010",
+        data={CONF_TRANSPORT: Transport.RDUSB, CONF_RDUSB_URL: "http://192.0.2.11:5010/"},
+    ).add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "rdusb"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_RDUSB_URL: "nas.local:5010"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"

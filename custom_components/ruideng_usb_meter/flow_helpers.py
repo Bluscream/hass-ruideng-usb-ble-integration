@@ -1,16 +1,20 @@
 """Helpers shared by the config and options flows for rd-usb servers."""
 
+import asyncio
 import logging
 import re
+import socket
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from ipaddress import ip_address
+from typing import Any, Final
 
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
+from homeassistant.util.hass_dict import HassKey
 from yarl import URL
 
-from .const import CONF_RDUSB_URL, CONF_TRANSPORT, Family
+from .const import CONF_RDUSB_URL, CONF_TRANSPORT, DOMAIN, Family
 from .coordinator import build_meter, build_rdusb_client
 from .ownership import MeterHeldError, async_release_address, async_release_server
 from .protocol.errors import RdTechError
@@ -39,12 +43,56 @@ def normalize_rdusb_url(text: str) -> URL | None:
 def same_server(first: str, second: str) -> bool:
     """Whether two rd-usb URLs name the same server, ignoring case, default ports and slashes.
 
-    Different names for one host (``nas``, ``nas.local``, its IP) are not resolved.
+    Synchronous and name-based; :func:`async_same_server` also matches aliases of one host.
     """
     a, b = normalize_rdusb_url(first), normalize_rdusb_url(second)
     if a is None or b is None:
         return first == second
     return (a.scheme, a.host, a.port, a.path) == (b.scheme, b.host, b.port, b.path)
+
+
+# Host name -> its addresses, resolved once per Home Assistant run (see async_same_server).
+_RESOLVED: HassKey[dict[str, frozenset[str]]] = HassKey(f"{DOMAIN}_resolved_hosts")
+RESOLVE_BUDGET: Final = 2.0
+
+
+async def _async_addresses(hass: HomeAssistant, host: str) -> frozenset[str]:
+    """Return the IP addresses of ``host``, resolved once and cached; the name if it fails."""
+    try:
+        return frozenset({str(ip_address(host))})
+    except ValueError:
+        pass
+    cache = hass.data.setdefault(_RESOLVED, {})
+    if (known := cache.get(host)) is not None:
+        return known
+    try:
+        async with asyncio.timeout(RESOLVE_BUDGET):
+            infos = await hass.loop.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        addresses = frozenset(str(info[4][0]) for info in infos) or frozenset({host})
+    except OSError, TimeoutError:
+        addresses = frozenset({host})
+    cache[host] = addresses
+    return addresses
+
+
+async def async_same_server(hass: HomeAssistant, first: str, second: str) -> bool:
+    """Whether two rd-usb URLs reach the same server, also under different host names.
+
+    ``nas``, ``nas.local`` and the NAS's IP are one server: each host name is resolved once
+    (at most 2 s, cached for the run), and two URLs match when port and path are equal and the
+    addresses overlap. Resolving per comparison would stall flows on slow or missing DNS; the
+    server itself offers no stable ID to compare instead. Port-mapped aliases (an add-on's
+    container port vs the host port) cannot be told apart this way; the meter identity
+    (configured MAC, announced ``meters``) covers those.
+    """
+    if same_server(first, second):
+        return True
+    a, b = normalize_rdusb_url(first), normalize_rdusb_url(second)
+    if a is None or b is None or a.host is None or b.host is None:
+        return False
+    if (a.scheme, a.port, a.path) != (b.scheme, b.port, b.path):
+        return False
+    return bool(await _async_addresses(hass, a.host) & await _async_addresses(hass, b.host))
 
 
 MAC_PATTERN = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
