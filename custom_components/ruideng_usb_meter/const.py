@@ -26,6 +26,8 @@ TC_BAUDRATE: Final = 115200
 CONF_RDUSB_URL: Final = "rdusb_url"
 # The direct transport an entry used before it was switched to rd-usb, so it can switch back.
 CONF_DIRECT_TRANSPORT: Final = "direct_transport"
+# A TC66's serial number: its identity across BLE and USB serial.
+CONF_SERIAL: Final = "serial_number"
 RDUSB_SESSION_NAME: Final = "Home Assistant"
 # rd-usb pushes at its own rate; data older than this marks the entities unavailable.
 RDUSB_MIN_STALE_AFTER: Final = 30.0

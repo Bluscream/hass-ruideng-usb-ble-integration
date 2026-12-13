@@ -9,7 +9,7 @@ from homeassistant.const import CONF_SCAN_INTERVAL, EVENT_HOMEASSISTANT_STOP, Pl
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .const import CONF_TRANSPORT, DOMAIN, Transport
+from .const import CONF_SERIAL, CONF_TRANSPORT, DOMAIN, Transport
 from .coordinator import (
     RdTechConfigEntry,
     RdTechCoordinator,
@@ -29,6 +29,7 @@ from .ownership import (
 )
 from .protocol.errors import RdTechError, TransportError
 from .protocol.meters import UmMeter
+from .protocol.tc import TcReading
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -103,6 +104,13 @@ async def _async_setup_direct(hass: HomeAssistant, entry: RdTechConfigEntry) -> 
         await meter.close()
         raise
     entry.runtime_data = runtime
+    reading = runtime.coordinator.data
+    if isinstance(reading, TcReading) and CONF_SERIAL not in entry.data:
+        # Entries from before 0.4.3 learn the serial number that identifies the meter across
+        # BLE and USB; set before the update listener is registered, so it does not reload.
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_SERIAL: str(reading.serial_number)}
+        )
 
 
 async def _async_setup_rdusb(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:

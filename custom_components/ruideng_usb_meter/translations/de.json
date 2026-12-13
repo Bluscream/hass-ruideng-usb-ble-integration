@@ -76,7 +76,8 @@
       "no_devices_found": "Kein Bluetooth-Adapter oder Proxy sieht ein TC66C.",
       "not_supported": "Dieses Bluetooth-Gerät ist kein unterstütztes Messgerät.",
       "already_in_progress": "Die Einrichtung dieses Messgeräts läuft bereits.",
-      "cannot_connect_rdusb": "Der rd-usb-Server ist unter der angekündigten Adresse von Home Assistant aus nicht erreichbar."
+      "cannot_connect_rdusb": "Der rd-usb-Server ist unter der angekündigten Adresse von Home Assistant aus nicht erreichbar.",
+      "already_configured_other_transport": "Dieses TC66 ist bereits über eine andere Verbindung eingerichtet ({title}). Um die Verbindung zu ändern, nutze „Neu konfigurieren“ bei diesem Eintrag."
     }
   },
   "options": {

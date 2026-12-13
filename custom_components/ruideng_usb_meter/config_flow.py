@@ -36,6 +36,7 @@ from .const import (
     CONF_CHANNEL,
     CONF_FAMILY,
     CONF_RDUSB_URL,
+    CONF_SERIAL,
     CONF_TRANSPORT,
     DEFAULT_CHANNEL,
     DOMAIN,
@@ -198,8 +199,12 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             CONF_ADDRESS: info.address,
             CONF_MODEL: "TC66C",
         }
-        if await self._probe(data, errors) is None:
+        reading = await self._probe(data, errors)
+        if reading is None:
             return None
+        if isinstance(reading, TcReading):
+            data[CONF_SERIAL] = str(reading.serial_number)
+            self._abort_if_tc66_configured(data[CONF_SERIAL], Transport.BLE, info.address)
         return self.async_create_entry(title=f"TC66C {info.address}", data=data)
 
     async def async_step_rfcomm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -300,6 +305,8 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             # The serial number survives the port being renumbered.
             await self.async_set_unique_id(f"tc66_{reading.serial_number}", raise_on_progress=False)
             data[CONF_MODEL] = reading.model or "TC66"
+            data[CONF_SERIAL] = str(reading.serial_number)
+            self._abort_if_tc66_configured(data[CONF_SERIAL], Transport.SERIAL, None)
         else:
             # The by-id path stays the same when the adapter is plugged into another port.
             port = await self.hass.async_add_executor_job(get_serial_by_id, port)
@@ -487,6 +494,27 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             for value in (entry.unique_id, entry.data.get(CONF_ADDRESS))
             if value and MAC_PATTERN.match(str(value).upper())
         }
+
+    def _abort_if_tc66_configured(
+        self, serial: str, transport: Transport, address: str | None
+    ) -> None:
+        """Abort when a TC66 with this serial number is already set up over another transport.
+
+        The serial number is the meter's identity across BLE and USB (entries created before
+        it was stored learn it at their next setup). The BLE address is recorded on the existing
+        entry, so the next Bluetooth discovery of the meter aborts without asking.
+        """
+        for entry in self._async_current_entries(include_ignore=False):
+            if serial != entry.data.get(CONF_SERIAL) and entry.unique_id != f"tc66_{serial}":
+                continue
+            if entry.data.get(CONF_TRANSPORT) == transport:
+                continue  # Same transport: the unique-ID checks handle it.
+            if address and not entry.data.get(CONF_ADDRESS):
+                self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, CONF_ADDRESS: address}
+                )
+            reason = "already_configured_other_transport"
+            raise AbortFlow(reason, description_placeholders={"title": entry.title})
 
     def _abort_if_meter_configured(self, address: str) -> None:
         """Abort when any entry, direct or via rd-usb, already reads the meter at ``address``."""
