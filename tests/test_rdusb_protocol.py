@@ -9,6 +9,7 @@ from yarl import URL
 
 from custom_components.ruideng_usb_meter.protocol.errors import FrameError
 from custom_components.ruideng_usb_meter.protocol.rdusb import (
+    RdUsbServerInfo,
     RdUsbStatus,
     parse_index,
     parse_update,
@@ -16,7 +17,7 @@ from custom_components.ruideng_usb_meter.protocol.rdusb import (
 )
 from custom_components.ruideng_usb_meter.protocol.um import ChargingMode
 
-from .rdusb_fakes import INDEX_HTML, index_html, update_payload
+from .rdusb_fakes import INDEX_HTML, LIVE_INDEX, LIVE_UPDATES, index_html, update_payload
 
 
 def test_recorded_start_page() -> None:
@@ -113,3 +114,45 @@ def test_bad_updates(payload: str, message: str) -> None:
 )
 def test_socketio_path(url: str, prefix: str, expected: str) -> None:
     assert socketio_path(URL(url), prefix) == expected
+
+
+@pytest.mark.parametrize("version", ["UM34C Serial", "UM34C-Serial", "um34c", " UM34C "])
+def test_serial_label_maps_to_model(version: str) -> None:
+    # rd-usb on the NAS was configured with the option's label, "UM34C Serial".
+    info = RdUsbServerInfo(version=version, status=RdUsbStatus.CONNECTED, prefix="/")
+    assert info.model == "UM34C"
+    assert not info.is_tc66
+
+
+def test_live_page_without_selected_version() -> None:
+    info = parse_index(LIVE_INDEX)
+    assert info.version is None
+    assert info.model == ""
+    assert info.status is RdUsbStatus.CONNECTED
+    assert info.rate == 1.0
+
+
+def test_live_updates_decode() -> None:
+    readings = [parse_update(payload, "UM34C") for payload in LIVE_UPDATES]
+    first = readings[0]
+    assert first.voltage == pytest.approx(5.07)
+    assert first.current == pytest.approx(1.037)
+    assert first.power == pytest.approx(5.257)
+    assert first.temperature_c == 24
+    assert first.resistance == pytest.approx(4.8)
+    assert first.accumulated_charge_mah == 61
+    assert first.accumulated_energy_mwh == 307
+    assert (first.data_plus, first.data_minus) == (0.0, 0.0)
+    assert first.charging_mode is ChargingMode.DCP_1_5A
+    assert [r.accumulated_energy_mwh for r in readings] == sorted(
+        r.accumulated_energy_mwh for r in readings
+    )
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity"])
+def test_non_finite_values_rejected(bad: str) -> None:
+    payload = json.loads(update_payload())
+    payload["graph"]["voltage"] = bad
+    text = json.dumps(payload).replace(f'"{bad}"', bad)
+    with pytest.raises(FrameError, match="non-finite"):
+        parse_update(text, "UM34C")

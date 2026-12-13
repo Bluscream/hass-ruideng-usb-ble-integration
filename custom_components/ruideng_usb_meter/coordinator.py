@@ -18,8 +18,10 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from yarl import URL
 
 from .const import (
+    CONF_ADAPTER,
     CONF_CHANNEL,
     CONF_FAMILY,
+    CONF_MODEL,
     CONF_RDUSB_URL,
     CONF_SCAN_INTERVAL,
     CONF_TRANSPORT,
@@ -133,16 +135,23 @@ def scan_interval(entry: ConfigEntry) -> int:
 
 
 def build_rdusb_client(
-    hass: HomeAssistant, url: str, stale_after: float = RDUSB_MIN_STALE_AFTER
+    hass: HomeAssistant,
+    url: str,
+    stale_after: float = RDUSB_MIN_STALE_AFTER,
+    model_hint: str = "",
 ) -> RdUsbClient:
     """Create an rd-usb client sharing Home Assistant's HTTP session."""
-    return RdUsbClient(URL(url), async_get_clientsession(hass), stale_after=stale_after)
+    return RdUsbClient(
+        URL(url), async_get_clientsession(hass), stale_after=stale_after, model_hint=model_hint
+    )
 
 
 def build_rdusb_runtime(hass: HomeAssistant, entry: ConfigEntry) -> RdUsbRuntime:
     """Create the client and a coordinator that refreshes on every pushed update."""
     stale_after = max(RDUSB_MIN_STALE_AFTER, 5.0 * scan_interval(entry))
-    client = build_rdusb_client(hass, str(entry.data[CONF_RDUSB_URL]), stale_after)
+    client = build_rdusb_client(
+        hass, str(entry.data[CONF_RDUSB_URL]), stale_after, str(entry.data.get(CONF_MODEL, ""))
+    )
     coordinator = RdTechCoordinator(hass, entry, client)
 
     def pushed() -> None:
@@ -151,12 +160,14 @@ def build_rdusb_runtime(hass: HomeAssistant, entry: ConfigEntry) -> RdUsbRuntime
             hass, coordinator.async_refresh(), f"{DOMAIN} rd-usb refresh"
         )
 
-    client.listener = pushed
+    client.add_listener(pushed)
     return RdUsbRuntime(client, coordinator, Family(str(entry.data[CONF_FAMILY])))
 
 
-def build_meter(hass: HomeAssistant, data: Mapping[str, object]) -> Meter:
-    """Create the direct meter client described by config entry data."""
+def build_meter(
+    hass: HomeAssistant, data: Mapping[str, object], options: Mapping[str, object] | None = None
+) -> Meter:
+    """Create the direct meter client described by config entry data and options."""
     transport = Transport(str(data[CONF_TRANSPORT]))
     family = Family(str(data[CONF_FAMILY]))
     if transport is Transport.BLE:
@@ -168,7 +179,10 @@ def build_meter(hass: HomeAssistant, data: Mapping[str, object]) -> Meter:
     link: StreamLink
     if transport is Transport.RFCOMM:
         channel = data.get(CONF_CHANNEL, DEFAULT_CHANNEL)
-        link = RfcommLink(str(data[CONF_ADDRESS]), int(str(channel)))
+        adapter = (options or {}).get(CONF_ADAPTER)
+        link = RfcommLink(
+            str(data[CONF_ADDRESS]), int(str(channel)), str(adapter) if adapter else None
+        )
     elif transport is Transport.SERIAL:
         baudrate = UM_BAUDRATE if family is Family.UM else TC_BAUDRATE
         link = SerialLink(str(data[CONF_PORT]), baudrate)

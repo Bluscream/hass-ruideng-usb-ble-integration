@@ -17,6 +17,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_ADAPTER,
     CONF_DIRECT_TRANSPORT,
     CONF_FAMILY,
     CONF_RDUSB_URL,
@@ -27,7 +28,7 @@ from .const import (
     MIN_SCAN_INTERVAL,
     Transport,
 )
-from .flow_helpers import family_of, normalize_rdusb_url, probe_rdusb
+from .flow_helpers import family_of, normalize_mac, normalize_rdusb_url, probe_rdusb
 
 
 class RdTechOptionsFlow(OptionsFlow):
@@ -46,30 +47,47 @@ class RdTechOptionsFlow(OptionsFlow):
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show or store the poll interval."""
+        """Show or store the poll interval and, for Bluetooth classic, the local adapter."""
+        options = self.config_entry.options
+        rfcomm = self.config_entry.data.get(CONF_TRANSPORT) == Transport.RFCOMM
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(
-                data={
-                    **self.config_entry.options,
-                    CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
-                }
+            new: dict[str, Any] = {
+                **options,
+                CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
+            }
+            new.pop(CONF_ADAPTER, None)
+            adapter_text = str(user_input.get(CONF_ADAPTER) or "").strip()
+            adapter = normalize_mac(adapter_text) if adapter_text else None
+            if adapter_text and adapter is None:
+                errors[CONF_ADAPTER] = "invalid_address"
+            else:
+                if adapter is not None:
+                    new[CONF_ADAPTER] = adapter
+                return self.async_create_entry(data=new)
+        schema: dict[Any, Any] = {
+            probatio.Required(
+                CONF_SCAN_INTERVAL,
+                default=options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+            ): NumberSelector(
+                NumberSelectorConfig(
+                    min=MIN_SCAN_INTERVAL,
+                    max=MAX_SCAN_INTERVAL,
+                    step=1,
+                    unit_of_measurement="s",
+                    mode=NumberSelectorMode.BOX,
+                )
             )
-        current = self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+        }
+        if rfcomm:
+            schema[probatio.Optional(CONF_ADAPTER)] = str
         return self.async_show_form(
             step_id="settings",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_SCAN_INTERVAL, default=current): NumberSelector(
-                        NumberSelectorConfig(
-                            min=MIN_SCAN_INTERVAL,
-                            max=MAX_SCAN_INTERVAL,
-                            step=1,
-                            unit_of_measurement="s",
-                            mode=NumberSelectorMode.BOX,
-                        )
-                    )
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(schema),
+                user_input or {CONF_ADAPTER: options.get(CONF_ADAPTER, "")},
             ),
+            errors=errors,
         )
 
     async def async_step_use_rdusb(
@@ -85,7 +103,8 @@ class RdTechOptionsFlow(OptionsFlow):
                 errors[CONF_RDUSB_URL] = "invalid_url"
             elif info is None:
                 errors["base"] = "cannot_connect_rdusb"
-            elif family_of(info) != data[CONF_FAMILY]:
+            elif info.model and family_of(info) != data[CONF_FAMILY]:
+                # A page naming no model is trusted to read this entry's meter.
                 errors["base"] = "rdusb_wrong_meter"
             else:
                 return self._switch(

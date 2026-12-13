@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from bleak.backends.device import BLEDevice
 
@@ -110,6 +112,8 @@ async def test_tc_serial_send() -> None:
 
 
 DEVICE = BLEDevice("AA:BB:CC:DD:EE:FF", "TC66C", None)
+# Addresses passed to close_stale_connections_by_address by the latest _patch_connect.
+STALE_CLOSES: list[str] = []
 
 
 def _patch_connect(
@@ -117,19 +121,26 @@ def _patch_connect(
 ) -> list[tuple[object, ...]]:
     """Make establish_connection hand out ``clients`` in order; return the call log."""
     calls: list[tuple[object, ...]] = []
+    stale = STALE_CLOSES
+    stale.clear()
 
     async def establish(*args: object, **_kwargs: object) -> FakeBleClient:
         calls.append(args)
         return clients[len(calls) - 1]
 
+    async def close_stale(address: str) -> None:
+        stale.append(address)
+
     monkeypatch.setattr(meters, "establish_connection", establish)
+    monkeypatch.setattr(meters, "close_stale_connections_by_address", close_stale)
     return calls
 
 
 @pytest.mark.parametrize(
     ("pair", "properties", "expect_response"),
     [
-        (TC_BLE_CHARACTERISTICS[0], ["write", "write-without-response"], False),
+        # Like rd-usb: a characteristic that supports acknowledged writes gets them.
+        (TC_BLE_CHARACTERISTICS[0], ["write", "write-without-response"], True),
         (TC_BLE_CHARACTERISTICS[1], ["write-without-response"], False),
         (TC_BLE_CHARACTERISTICS[0], ["write"], True),
     ],
@@ -201,4 +212,55 @@ async def test_tc_ble_send_and_close(monkeypatch: pytest.MonkeyPatch) -> None:
     await meter.send(TcCommand.NEXT_PAGE)
     await meter.close()
     assert client.writes == [(TC_BLE_CHARACTERISTICS[1][0], b"bnextp\r\n", True)]
+    assert client.disconnects == 1
+
+
+async def test_tc_ble_closes_stale_connection_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = ble_client(*TC_BLE_CHARACTERISTICS[1], ["write"], tc_response())
+    second = ble_client(*TC_BLE_CHARACTERISTICS[1], ["write"], tc_response())
+    _patch_connect(monkeypatch, [first, second])
+    meter = TcBleMeter(lambda: DEVICE, "TC66C")
+    await meter.read()
+    first.is_connected = False
+    await meter.read()
+    # Only before the very first connection; later ones must not tear down our own link.
+    assert [DEVICE.address] == STALE_CLOSES
+
+
+async def test_tc_ble_timeout_drops_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    silent = ble_client(*TC_BLE_CHARACTERISTICS[1], ["write"], None)
+    fresh = ble_client(*TC_BLE_CHARACTERISTICS[1], ["write"], tc_response())
+    calls = _patch_connect(monkeypatch, [silent, fresh])
+    meter = TcBleMeter(lambda: DEVICE, "TC66C")
+    with pytest.raises(TransportError):
+        await meter.read()
+    assert silent.disconnects == 1
+    await meter.read()
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), EOFError("link gone")])
+async def test_tc_ble_subscribe_failure_disconnects(
+    monkeypatch: pytest.MonkeyPatch, error: BaseException
+) -> None:
+    client = ble_client(*TC_BLE_CHARACTERISTICS[1], ["write"], None)
+    client.subscribe_error = error
+    _patch_connect(monkeypatch, [client])
+    meter = TcBleMeter(lambda: DEVICE, "TC66C")
+    # Cancellation propagates as itself; EOFError (a bleak retry error) becomes TransportError.
+    expected = (
+        asyncio.CancelledError if isinstance(error, asyncio.CancelledError) else TransportError
+    )
+    with pytest.raises(expected):
+        await meter.read()
+    assert client.disconnects == 1
+
+
+async def test_tc_ble_failed_disconnect_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = ble_client(*TC_BLE_CHARACTERISTICS[1], ["write"], tc_response())
+    client.disconnect_error = EOFError("already gone")
+    _patch_connect(monkeypatch, [client])
+    meter = TcBleMeter(lambda: DEVICE, "TC66C")
+    await meter.read()
+    await meter.close()
     assert client.disconnects == 1

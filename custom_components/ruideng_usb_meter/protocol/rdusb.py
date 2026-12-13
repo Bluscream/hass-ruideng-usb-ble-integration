@@ -6,13 +6,15 @@ rd-usb drives one meter at a time. Its Socket.IO endpoint (default namespace, pa
 ``connected``, ``disconnecting`` and ``disconnected``. A client starts and stops the
 measurement with ``open`` (the meter settings) and ``close``. Nothing reports the status to a
 newly connected client, so the start page is read for it, together with the configured meter
-type and the URL prefix.
+type, session name, rate and URL prefix.
 """
 
 from __future__ import annotations
 
+import html
 import json
 import logging
+import math
 import re
 import time
 from collections.abc import Callable
@@ -24,18 +26,24 @@ import aiohttp
 import socketio
 from yarl import URL
 
-from .errors import FrameError, TransportError
+from .errors import FrameError, RdTechError, TransportError
 from .um import ChargingMode
 
 _LOGGER = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT: Final = 10.0
+# rd-usb's start page is about 6 KiB; anything far larger is not rd-usb.
+MAX_PAGE_BYTES: Final = 256 * 1024
+# rd-usb pushes once per ``rate`` seconds; this many missed pushes mark the data stale.
+STALE_RATE_FACTOR: Final = 5.0
 # Positions in the ``table`` list, from rd-usb's utils/formatting.py ``Format.table_fields``.
 _TABLE_DATA: Final = 5
 _TABLE_MODE: Final = 6
 
 _VERSION_SELECT = re.compile(r'<select[^>]*name="version"[^>]*>(.*?)</select>', re.DOTALL)
+_RATE_SELECT = re.compile(r'<select[^>]*name="rate"[^>]*>(.*?)</select>', re.DOTALL)
 _SELECTED_OPTION = re.compile(r'<option value="([^"]+)"\s+selected')
+_NAME_INPUT = re.compile(r'name="name"\s+value="([^"]*)"')
 _STATUS = re.compile(r'id="status"\s*>\s*([^<]*?)\s*<')
 _PREFIX = re.compile(r"appPrefix\s*=\s*'([^']*)'")
 _DATA_LINES = re.compile(r"^\+(-?[\d.]+) / -(-?[\d.]+) V$")
@@ -66,19 +74,25 @@ class RdUsbStatus(StrEnum):
 class RdUsbServerInfo:
     """What the start page reveals."""
 
-    version: str
+    # None when the page marks no meter type, e.g. rd-usb's config holds a label it lists
+    # differently (seen live: `UM34C Serial`); the user then names the model.
+    version: str | None
     status: RdUsbStatus
     prefix: str
+    rate: float = 1.0
+    session_name: str | None = None
 
     @property
     def model(self) -> str:
-        """Meter model, e.g. ``UM34C`` for both ``UM34C`` and ``UM34C-Serial``."""
-        return self.version.split("-", 1)[0]
+        """Meter model: ``UM34C`` for ``UM34C``, ``UM34C-Serial`` and ``UM34C Serial``."""
+        if not self.version:
+            return ""
+        return re.split(r"[-\s]", self.version.strip(), maxsplit=1)[0].upper()
 
     @property
     def is_tc66(self) -> bool:
         """Whether the configured meter is a TC66/TC66C."""
-        return self.version.startswith("TC")
+        return self.model.startswith("TC")
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,12 +116,22 @@ class RdUsbReading:
     charging_mode: ChargingMode | None
 
 
-def parse_index(html: str) -> RdUsbServerInfo:
-    """Read meter type, status and URL prefix from rd-usb's start page."""
-    select = _VERSION_SELECT.search(html)
+def _parse_rate(page: str) -> float:
+    select = _RATE_SELECT.search(page)
     selected = _SELECTED_OPTION.search(select.group(1)) if select else None
-    status = _STATUS.search(html)
-    if selected is None or status is None:
+    try:
+        rate = float(selected.group(1)) if selected else 1.0
+    except ValueError:
+        return 1.0
+    return rate if math.isfinite(rate) and rate > 0 else 1.0
+
+
+def parse_index(page: str) -> RdUsbServerInfo:
+    """Read meter type, status, session settings and URL prefix from rd-usb's start page."""
+    select = _VERSION_SELECT.search(page)
+    selected = _SELECTED_OPTION.search(select.group(1)) if select else None
+    status = _STATUS.search(page)
+    if select is None or status is None:
         msg = "This page is not an rd-usb start page"
         raise FrameError(msg)
     try:
@@ -115,14 +139,24 @@ def parse_index(html: str) -> RdUsbServerInfo:
     except ValueError as err:
         msg = f"Unknown rd-usb status {status.group(1)!r}"
         raise FrameError(msg) from err
-    prefix = _PREFIX.search(html)
-    return RdUsbServerInfo(selected.group(1), state, prefix.group(1) if prefix else "/")
+    prefix = _PREFIX.search(page)
+    name = _NAME_INPUT.search(page)
+    return RdUsbServerInfo(
+        version=selected.group(1) if selected else None,
+        status=state,
+        prefix=prefix.group(1) if prefix else "/",
+        rate=_parse_rate(page),
+        session_name=html.unescape(name.group(1)) if name and name.group(1) else None,
+    )
 
 
 def _number(graph: dict[str, object], key: str) -> float:
     value = graph.get(key)
     if isinstance(value, bool) or not isinstance(value, int | float):
         msg = f"rd-usb update has no numeric {key!r}"
+        raise FrameError(msg)
+    if not math.isfinite(value):
+        msg = f"rd-usb update has a non-finite {key!r}"
         raise FrameError(msg)
     return float(value)
 
@@ -178,6 +212,11 @@ def socketio_path(base_url: URL, prefix: str) -> str:
     return f"{path}/socket.io" if path else "socket.io"
 
 
+def redact(url: URL) -> URL:
+    """Drop user name and password before a URL goes into a log or error message."""
+    return url.with_user(None)
+
+
 class _SocketClient(Protocol):
     """The part of ``socketio.AsyncClient`` used here; the library ships no type hints."""
 
@@ -191,7 +230,7 @@ class _SocketClient(Protocol):
 
     async def emit(self, event: str, data: object = None) -> None: ...
 
-    async def disconnect(self) -> None: ...
+    async def shutdown(self) -> None: ...
 
 
 type Listener = Callable[[], None]
@@ -206,13 +245,15 @@ class RdUsbClient:
         session: aiohttp.ClientSession,
         *,
         stale_after: float,
+        model_hint: str = "",
     ) -> None:
         """Nothing connects until :meth:`start`."""
         self._base_url = base_url
         self._session = session
         self._stale_after = stale_after
-        # Called after every update or status change; set by the owner.
-        self.listener: Listener | None = None
+        # The model from the config entry, for when the start page names none.
+        self._model_hint = model_hint
+        self._listeners: list[Listener] = []
         self._socket: _SocketClient = socketio.AsyncClient(
             reconnection=True,
             reconnection_delay_max=30,
@@ -234,6 +275,17 @@ class RdUsbClient:
         """Whether the Socket.IO connection to rd-usb is up."""
         return self._socket.connected
 
+    @property
+    def stale_after(self) -> float:
+        """Seconds without an update after which the data is stale, at least 5 rd-usb periods."""
+        rate = self.info.rate if self.info else 1.0
+        return max(self._stale_after, STALE_RATE_FACTOR * rate)
+
+    def add_listener(self, listener: Listener) -> Callable[[], None]:
+        """Call ``listener`` after every update or status change; returns the remover."""
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
     async def fetch_info(self) -> RdUsbServerInfo:
         """Read the start page; also used by the config flow to validate a URL."""
         url = self._base_url if self._base_url.path.endswith("/") else self._base_url / ""
@@ -242,31 +294,38 @@ class RdUsbClient:
                 url, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
             ) as response:
                 response.raise_for_status()
-                html = await response.text()
+                body = await response.content.read(MAX_PAGE_BYTES + 1)
         except (aiohttp.ClientError, TimeoutError) as err:
-            msg = f"Could not reach rd-usb at {self._base_url}: {err}"
+            msg = f"Could not reach rd-usb at {redact(self._base_url)}: {err}"
             raise TransportError(msg) from err
-        self.info = parse_index(html)
+        if len(body) > MAX_PAGE_BYTES:
+            msg = f"The page at {redact(self._base_url)} is too large to be rd-usb"
+            raise FrameError(msg)
+        self.info = parse_index(body.decode("utf-8", errors="replace"))
         self.status = self.info.status
         return self.info
 
     async def start(self) -> None:
-        """Read the start page and open the Socket.IO connection; it reconnects by itself."""
+        """Read the start page and open the Socket.IO connection.
+
+        Only one attempt is made, so a broken server fails setup quickly and Home Assistant's
+        own retry takes over. Once connected, python-socketio reconnects by itself.
+        """
         info = await self.fetch_info()
         try:
             await self._socket.connect(
                 str(self._base_url.origin()),
                 socketio_path=socketio_path(self._base_url, info.prefix),
                 wait_timeout=REQUEST_TIMEOUT,
-                retry=True,
+                retry=False,
             )
         except (socketio.exceptions.ConnectionError, aiohttp.ClientError) as err:
             msg = f"Socket.IO connection to rd-usb failed: {err}"
             raise TransportError(msg) from err
 
     async def stop(self) -> None:
-        """Close the Socket.IO connection."""
-        await self._socket.disconnect()
+        """Close the Socket.IO connection and cancel any pending reconnect."""
+        await self._socket.shutdown()
 
     async def read(self) -> RdUsbReading:
         """Return the latest measurement, or raise when it cannot be trusted."""
@@ -276,17 +335,30 @@ class RdUsbClient:
         if self.status is not RdUsbStatus.CONNECTED:
             msg = f"rd-usb is {self.status.value}, not connected to the meter"
             raise TransportError(msg)
-        if self._reading is None or time.monotonic() - self._received > self._stale_after:
-            msg = f"rd-usb sent no measurement in the last {self._stale_after:.0f} s"
+        stale_after = self.stale_after
+        if self._reading is None or time.monotonic() - self._received > stale_after:
+            msg = f"rd-usb sent no measurement in the last {stale_after:.0f} s"
             raise TransportError(msg)
         return self._reading
 
-    async def open_meter(self, session_name: str, rate: float) -> None:
-        """Ask rd-usb to connect to its configured meter."""
-        if self.info is None:
-            msg = "rd-usb server information is unknown"
-            raise TransportError(msg)
-        await self._emit("open", {"version": self.info.version, "name": session_name, "rate": rate})
+    async def open_meter(self, fallback_session_name: str) -> None:
+        """Ask rd-usb to connect to its configured meter with its current session settings.
+
+        ``open`` makes rd-usb store the name and rate it receives, so they are read fresh from
+        the start page first; the user may have changed them in rd-usb since the last read.
+        """
+        info = await self.fetch_info()
+        if info.version is None:
+            msg = "rd-usb has no meter type selected; choose one in rd-usb first"
+            raise RdTechError(msg)
+        await self._emit(
+            "open",
+            {
+                "version": info.version,
+                "name": info.session_name or fallback_session_name,
+                "rate": info.rate,
+            },
+        )
 
     async def close_meter(self) -> None:
         """Ask rd-usb to disconnect from its meter."""
@@ -322,7 +394,7 @@ class RdUsbClient:
         self._notify()
 
     def _on_update(self, payload: object) -> None:
-        model = self.info.model if self.info else ""
+        model = (self.info.model if self.info else "") or self._model_hint
         try:
             self._reading = parse_update(payload, model)
         except FrameError as err:
@@ -334,5 +406,5 @@ class RdUsbClient:
         self._notify()
 
     def _notify(self) -> None:
-        if self.listener is not None:
-            self.listener()
+        for listener in list(self._listeners):
+            listener()

@@ -34,7 +34,8 @@ class UmFields:
     brightness: int = 4
     resistance: int = 41
     screen: int = 2
-    trailer: int = um.FRAME_TRAILER
+    # None: 0xFFF1, or a valid checksum on the UM34C.
+    trailer: int | None = None
 
 
 def um_frame(fields: UmFields | None = None) -> bytes:
@@ -58,11 +59,13 @@ def um_frame(fields: UmFields | None = None) -> bytes:
         f.brightness,
         f.resistance,
         f.screen,
-        f.trailer,
+        f.trailer if f.trailer is not None else um.FRAME_TRAILER,
     )
-    frame = head + groups + tail
+    frame = bytearray(head + groups + tail)
+    if f.model is um.UmModel.UM34C and f.trailer is None:
+        frame[129] = um.um34c_checksum(frame)
     assert len(frame) == um.FRAME_LENGTH
-    return frame
+    return bytes(frame)
 
 
 @dataclass(slots=True)

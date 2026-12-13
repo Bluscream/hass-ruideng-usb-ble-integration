@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -140,6 +141,15 @@ def _energy[R: Reading](
 
 
 def _group[R: UmReading | TcReading](index: int) -> list[RdSensorDescription[R]]:
+    # Only group 0 is on by default; the other groups are rarely used and add 18 entities.
+    descriptions: list[RdSensorDescription[R]] = _group_all(index)
+    return [
+        dataclasses.replace(description, entity_registry_enabled_default=index == 0)
+        for description in descriptions
+    ]
+
+
+def _group_all[R: UmReading | TcReading](index: int) -> list[RdSensorDescription[R]]:
     return [
         _charge(
             f"group_{index}_charge",
@@ -170,18 +180,24 @@ UM_SPECIFIC: tuple[RdSensorDescription[UmReading], ...] = (
         key="charging_mode",
         translation_key="charging_mode",
         device_class=SensorDeviceClass.ENUM,
-        options=[mode.value for mode in ChargingMode],
-        value_fn=lambda r: r.charging_mode.value,
+        options=[mode.value for mode in ChargingMode if mode is not ChargingMode.UNKNOWN],
+        value_fn=lambda r: (
+            None if r.charging_mode is ChargingMode.UNKNOWN else r.charging_mode.value
+        ),
     ),
-    _charge(
-        "selected_group_charge",
-        "selected_group_charge",
-        lambda r: r.groups[r.selected_group].charge_mah,
+    # Switching groups makes these jump both ways, so they are not cumulative totals.
+    RdSensorDescription[UmReading](
+        key="selected_group_charge",
+        translation_key="selected_group_charge",
+        native_unit_of_measurement=MILLIAMPERE_HOUR,
+        value_fn=lambda r: r.groups[r.selected_group].charge_mah,
     ),
-    _energy(
-        "selected_group_energy",
-        "selected_group_energy",
-        lambda r: r.groups[r.selected_group].energy_mwh,
+    RdSensorDescription[UmReading](
+        key="selected_group_energy",
+        translation_key="selected_group_energy",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.MILLIWATT_HOUR,
+        value_fn=lambda r: r.groups[r.selected_group].energy_mwh,
     ),
     _charge("record_charge", "record_charge", lambda r: r.record_charge_mah),
     _energy("record_energy", "record_energy", lambda r: r.record_energy_mwh),

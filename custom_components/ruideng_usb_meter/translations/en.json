@@ -31,7 +31,7 @@
         },
         "data_description": {
           "address": "For example 00:15:A3:00:12:34.",
-          "channel": "The meters use channel 1."
+          "channel": "The meters use channel 1. They publish no SDP service record, so the channel is used as entered."
         }
       },
       "serial": {
@@ -53,7 +53,14 @@
         }
       },
       "rdusb_confirm": {
-        "description": "Read the meter through the rd-usb server at {url}?"
+        "description": "Add the meter read by the rd-usb server at {url}? Home Assistant checks that the server answers."
+      },
+      "rdusb_model": {
+        "title": "Which meter does rd-usb read?",
+        "description": "The rd-usb start page does not say which meter type is selected. Pick the meter rd-usb is connected to.",
+        "data": {
+          "model": "Meter model"
+        }
       }
     },
     "error": {
@@ -67,7 +74,7 @@
       "already_configured": "This meter is already configured.",
       "no_devices_found": "No TC66C is visible to any Bluetooth adapter or proxy.",
       "not_supported": "This Bluetooth device is not a supported meter.",
-      "ingress_not_supported": "This rd-usb server is only reachable through Home Assistant ingress. Expose its port to the network so the integration can connect."
+      "already_in_progress": "Setup of this meter is already in progress."
     }
   },
   "options": {
@@ -81,7 +88,12 @@
       },
       "settings": {
         "data": {
-          "scan_interval": "Poll interval"
+          "scan_interval": "Poll interval",
+          "adapter": "Bluetooth adapter (MAC)"
+        },
+        "title": "Settings",
+        "data_description": {
+          "adapter": "Optional. The MAC of the local adapter to connect from, for example the USB dongle's. Empty lets the host choose."
         }
       },
       "use_rdusb": {
@@ -98,7 +110,8 @@
     "error": {
       "invalid_url": "Enter an http:// or https:// address.",
       "cannot_connect_rdusb": "No rd-usb server answered at this address.",
-      "rdusb_wrong_meter": "This rd-usb server is configured for a different type of meter."
+      "rdusb_wrong_meter": "This rd-usb server is configured for a different type of meter.",
+      "invalid_address": "Enter a Bluetooth address of six hexadecimal pairs separated by colons."
     }
   },
   "selector": {
@@ -176,7 +189,6 @@
       "charging_mode": {
         "name": "Charging mode",
         "state": {
-          "unknown": "Unknown",
           "qc2": "Quick Charge 2.0",
           "qc3": "Quick Charge 3.0",
           "apple_2_4a": "Apple 2.4 A",

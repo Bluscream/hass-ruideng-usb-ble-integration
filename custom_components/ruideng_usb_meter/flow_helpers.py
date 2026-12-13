@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from homeassistant.core import HomeAssistant
 from yarl import URL
@@ -29,9 +30,36 @@ def normalize_rdusb_url(text: str) -> URL | None:
     return url.with_path(url.path.rstrip("/") + "/").with_query(None).with_fragment(None)
 
 
-def rdusb_unique_id(host: str, port: int | None) -> str:
-    """Build the unique ID of an entry created for an rd-usb server from host and port."""
-    return f"rdusb_{host.rstrip('.').lower()}:{port or 80}"
+MAC_PATTERN = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
+
+
+def normalize_mac(text: str) -> str | None:
+    """Return ``AA:BB:CC:DD:EE:FF`` for a typed MAC address, or None when it is not one."""
+    address = text.strip().upper().replace("-", ":")
+    return address if MAC_PATTERN.match(address) else None
+
+
+INGRESS_PATH = re.compile(r"^/api/hassio_ingress/([^/]+)/")
+
+
+def ingress_token(path: str) -> str | None:
+    """Return the Supervisor ingress token in a URL path, if it is an ingress path."""
+    match = INGRESS_PATH.match(path)
+    return match.group(1) if match else None
+
+
+def rdusb_unique_id(host: str, port: int | None, path: str = "/") -> str:
+    """Build the unique ID of an rd-usb entry.
+
+    Behind ingress the token identifies the add-on wherever it is reached from; otherwise
+    host, port and path do. The plain ``/`` path keeps the format of earlier versions.
+    """
+    token = ingress_token(path)
+    if token is not None:
+        return f"rdusb_ingress_{token}"
+    base = f"rdusb_{host.rstrip('.').lower()}:{port or 80}"
+    clean = path.strip("/")
+    return f"{base}/{clean}" if clean else base
 
 
 def family_of(info: RdUsbServerInfo) -> Family:

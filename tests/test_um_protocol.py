@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from custom_components.ruideng_usb_meter.protocol.errors import FrameError
@@ -12,6 +14,7 @@ from custom_components.ruideng_usb_meter.protocol.um import (
     UmModel,
     find_frame_start,
     parse_frame,
+    um34c_checksum,
 )
 
 from .frames import UmFields, um_frame
@@ -64,9 +67,58 @@ def test_bad_trailer_rejected_for_um25c() -> None:
         parse_frame(um_frame(UmFields(trailer=0x1234)))
 
 
-def test_um34c_trailer_is_not_checked() -> None:
-    reading = parse_frame(um_frame(UmFields(model=UmModel.UM34C, trailer=0x00AB)))
+def test_um34c_checksum_accepted() -> None:
+    reading = parse_frame(um_frame(UmFields(model=UmModel.UM34C)))
     assert reading.model is UmModel.UM34C
+
+
+def test_um34c_bad_checksum_rejected() -> None:
+    frame = bytearray(um_frame(UmFields(model=UmModel.UM34C)))
+    frame[129] ^= 0x01
+    with pytest.raises(FrameError, match="UM34C checksum"):
+        parse_frame(frame)
+
+
+def test_um34c_checksum_covers_listed_bytes_only() -> None:
+    frame = bytearray(um_frame(UmFields(model=UmModel.UM34C)))
+    # Byte 2 (voltage high byte) is outside the checksum, byte 3 inside it.
+    frame[2] ^= 0xFF
+    assert um34c_checksum(frame) == frame[129]
+    frame[3] ^= 0xFF
+    assert um34c_checksum(frame) != frame[129]
+
+
+LIVE_FRAMES = [
+    bytes.fromhex(line.removeprefix("raw ").strip())
+    for line in (Path(__file__).parent / "fixtures" / "um34c_live_frames.txt")
+    .read_text(encoding="utf-8")
+    .splitlines()
+    if line.startswith("raw ")
+]
+
+
+def test_live_frames_present() -> None:
+    assert len(LIVE_FRAMES) == 3
+
+
+@pytest.mark.parametrize("frame", LIVE_FRAMES)
+def test_real_um34c_frame(frame: bytes) -> None:
+    # Captured from the owner's UM34C over RFCOMM: no load, 5.45 V, 22 °C, group 9.
+    assert um34c_checksum(frame) == frame[129] == 0xB0
+    reading = parse_frame(frame)
+    assert reading.model is UmModel.UM34C
+    assert reading.voltage == pytest.approx(5.45)
+    assert reading.current == 0
+    assert reading.temperature_c == 22
+    assert reading.selected_group == 9
+    assert reading.resistance == pytest.approx(9999.9)
+
+
+def test_um34c_checksum_known_value() -> None:
+    frame = bytearray(130)
+    frame[1] = 0x4C
+    frame[127] = 0x0F
+    assert um34c_checksum(frame) == 0x43
 
 
 def test_unknown_model_rejected() -> None:

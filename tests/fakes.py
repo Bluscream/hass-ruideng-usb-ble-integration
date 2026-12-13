@@ -86,8 +86,12 @@ class FakeBleClient:
     callback: NotifyCallback | None = None
     notify_char: FakeCharacteristic | None = None
     disconnects: int = 0
+    subscribe_error: BaseException | None = None
+    disconnect_error: BaseException | None = None
 
     async def start_notify(self, char: FakeCharacteristic, callback: NotifyCallback) -> None:
+        if self.subscribe_error is not None:
+            raise self.subscribe_error
         self.notify_char = char
         self.callback = callback
 
@@ -102,6 +106,8 @@ class FakeBleClient:
     async def disconnect(self) -> None:
         self.disconnects += 1
         self.is_connected = False
+        if self.disconnect_error is not None:
+            raise self.disconnect_error
 
 
 def ble_client(

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import CONF_TRANSPORT, DOMAIN, Transport
@@ -35,12 +35,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: RdTechConfigEntry) -> bo
     else:
         await _async_setup_direct(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+
+    async def _async_stop(_event: Event) -> None:
+        # Release BLE/RFCOMM/serial before shutdown so the next start finds the meter free.
+        await entry.runtime_data.async_close()
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _async_stop))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def _async_setup_direct(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:
-    meter = build_meter(hass, entry.data)
+    meter = build_meter(hass, entry.data, entry.options)
     runtime: UmRuntime | TcRuntime
     if isinstance(meter, UmMeter):
         runtime = UmRuntime(meter, RdTechCoordinator(hass, entry, meter))

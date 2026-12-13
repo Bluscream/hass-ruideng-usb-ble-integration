@@ -11,8 +11,12 @@ from typing import Final
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.device import BLEDevice
-from bleak.exc import BleakError
-from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
+from bleak_retry_connector import (
+    BLEAK_RETRY_EXCEPTIONS,
+    BleakClientWithServiceCache,
+    close_stale_connections_by_address,
+    establish_connection,
+)
 
 from .errors import FrameError, TransportError
 from .links import StreamLink
@@ -41,8 +45,14 @@ class _StreamMeter:
 
     async def _run[T](self, job: Callable[[], T]) -> T:
         async with self._lock:
+            worker = asyncio.ensure_future(asyncio.to_thread(self._with_link, job))
             try:
-                return await asyncio.to_thread(self._with_link, job)
+                return await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                # The thread cannot be interrupted; hold the lock until it is done with the
+                # link so nothing else touches the link concurrently.
+                await asyncio.wait({worker})
+                raise
             except TransportError:
                 await asyncio.to_thread(self._link.close)
                 raise
@@ -127,6 +137,7 @@ class TcBleMeter:
         self._name = name
         self._lock = asyncio.Lock()
         self._client: BleakClient | None = None
+        self._stale_closed = False
         self._write_char = ""
         self._write_response = True
         self._buffer = bytearray()
@@ -143,6 +154,8 @@ class TcBleMeter:
                 async with asyncio.timeout(RESPONSE_TIMEOUT):
                     await self._complete.wait()
             except TimeoutError as err:
+                # A silent link is usually half dead; start over with a fresh connection.
+                await self._disconnect()
                 msg = f"TC66C sent {len(self._buffer)} of {RESPONSE_LENGTH} bytes"
                 raise TransportError(msg) from err
             return parse_response(self._buffer[:RESPONSE_LENGTH])
@@ -162,7 +175,7 @@ class TcBleMeter:
             await client.write_gatt_char(
                 self._write_char, command.ble_bytes(), response=self._write_response
             )
-        except (BleakError, TimeoutError) as err:
+        except BLEAK_RETRY_EXCEPTIONS as err:
             await self._disconnect()
             msg = f"BLE write to {self._name} failed: {err}"
             raise TransportError(msg) from err
@@ -174,6 +187,10 @@ class TcBleMeter:
         if device is None:
             msg = f"{self._name} is not in range of any connectable Bluetooth adapter or proxy"
             raise TransportError(msg)
+        if not self._stale_closed:
+            # A connection left over from before a restart blocks new ones on BlueZ.
+            await close_stale_connections_by_address(device.address)
+            self._stale_closed = True
         try:
             client = await establish_connection(
                 BleakClientWithServiceCache,
@@ -182,17 +199,18 @@ class TcBleMeter:
                 disconnected_callback=self._on_disconnect,
                 max_attempts=3,
             )
-        except (BleakError, TimeoutError) as err:
+        except BLEAK_RETRY_EXCEPTIONS as err:
             msg = f"Could not connect to {self._name}: {err}"
             raise TransportError(msg) from err
         try:
             await self._subscribe(client)
-        except (BleakError, TimeoutError, TransportError) as err:
-            await client.disconnect()
-            if isinstance(err, TransportError):
-                raise
-            msg = f"Could not subscribe to {self._name}: {err}"
-            raise TransportError(msg) from err
+        except BaseException as err:
+            # Includes cancellation: never leave a connected client nobody references.
+            await _quiet_disconnect(client, self._name)
+            if isinstance(err, BLEAK_RETRY_EXCEPTIONS):
+                msg = f"Could not subscribe to {self._name}: {err}"
+                raise TransportError(msg) from err
+            raise
         self._client = client
         return client
 
@@ -203,8 +221,9 @@ class TcBleMeter:
             if write_char is None or notify_char is None:
                 continue
             self._write_char = write_uuid
-            # Firmware 1.15 only accepts write-without-response; older modules take either.
-            self._write_response = "write-without-response" not in write_char.properties
+            # rd-usb writes with response; firmware 1.15 modules offer only
+            # write-without-response, so fall back to that when "write" is missing.
+            self._write_response = "write" in write_char.properties
             await client.start_notify(notify_char, self._on_notify)
             return
         msg = f"{self._name} exposes none of the known TC66C characteristics"
@@ -223,10 +242,14 @@ class TcBleMeter:
     async def _disconnect(self) -> None:
         client, self._client = self._client, None
         if client is not None:
-            try:
-                await client.disconnect()
-            except BleakError as err:
-                _LOGGER.debug("Ignoring a failed disconnect from %s: %s", self._name, err)
+            await _quiet_disconnect(client, self._name)
+
+
+async def _quiet_disconnect(client: BleakClient, name: str) -> None:
+    try:
+        await client.disconnect()
+    except BLEAK_RETRY_EXCEPTIONS as err:
+        _LOGGER.debug("Ignoring a failed disconnect from %s: %s", name, err)
 
 
 type TcMeter = TcSerialMeter | TcBleMeter

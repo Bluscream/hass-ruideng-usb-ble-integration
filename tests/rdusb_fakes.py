@@ -8,7 +8,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-INDEX_HTML = (Path(__file__).parent / "fixtures" / "rdusb_index.html").read_text(encoding="utf-8")
+FIXTURES = Path(__file__).parent / "fixtures"
+INDEX_HTML = (FIXTURES / "rdusb_index.html").read_text(encoding="utf-8")
+# Recorded read-only from a live rd-usb reading a UM34C under a 1 A load; its page marks no
+# meter type as selected.
+LIVE_INDEX = (FIXTURES / "rdusb_index_live_connected.html").read_text(encoding="utf-8")
+LIVE_UPDATES: list[str] = json.loads(
+    (FIXTURES / "rdusb_live_updates.json").read_text(encoding="utf-8")
+)
 
 
 def index_html(version: str = "UM34C", status: str = "Disconnected", prefix: str = "/") -> str:
@@ -64,6 +71,7 @@ class FakeSocket:
     connects: list[tuple[str, str]] = field(default_factory=list)
     emitted: list[tuple[str, object]] = field(default_factory=list)
     fail_connect: bool = False
+    shutdowns: int = 0
 
     def on(self, event: str, handler: Callable[..., object]) -> None:
         self.handlers[event] = handler
@@ -72,7 +80,8 @@ class FakeSocket:
         self, url: str, *, socketio_path: str, wait_timeout: float, retry: bool
     ) -> None:
         assert wait_timeout > 0
-        assert retry
+        # Setup must fail fast and leave retrying to Home Assistant.
+        assert retry is False
         if self.fail_connect:
             import socketio  # noqa: PLC0415 - only this failure path needs the real exception type.
 
@@ -84,6 +93,10 @@ class FakeSocket:
 
     async def emit(self, event: str, data: object = None) -> None:
         self.emitted.append((event, data))
+
+    async def shutdown(self) -> None:
+        self.shutdowns += 1
+        await self.disconnect()
 
     async def disconnect(self) -> None:
         self.connected = False

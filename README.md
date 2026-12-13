@@ -24,11 +24,19 @@ server**. Each meter becomes one device with every value its protocol reports.
   `AF_BLUETOOTH` RFCOMM sockets. ESPHome Bluetooth proxies relay only BLE, so they cannot reach UM
   meters. On Home Assistant OS the core container runs with host networking, so RFCOMM sockets are
   available (checked on a Raspberry Pi 5 HAOS install). Pair the meter first if BlueZ asks for it;
-  the PIN is usually `1234`. The RFCOMM channel is 1.
+  the PIN is usually `1234` (a UM34C tested here connected without pairing). The RFCOMM channel
+  is 1. The meters publish **no SDP records** (`sdptool browse` returns nothing), so the
+  integration never looks the channel up; it connects to the channel stored in the entry. After a
+  failed connect it waits 5 s, doubling up to 5 min, before paging the meter again, so a switched-off
+  meter does not keep the adapter busy. On hosts with several adapters, the options can pin the
+  local adapter by its MAC.
 - **Serial** accepts any pyserial port or URL: `/dev/serial/by-id/…`, `/dev/rfcomm0`,
   `socket://host:port` (ser2net) or `rfc2217://`. UM meters run at 9600 baud and the TC66 at
   115200. The TC66's USB VID:PID is not documented anywhere, so there is no USB auto-discovery;
-  pick the port in the config flow instead.
+  pick the port in the config flow instead. UM entries are keyed by the port's
+  `/dev/serial/by-id/…` path when one exists, so they survive renumbering. The port list cannot tell
+  which ports other integrations already hold; ports are opened exclusively, so picking a busy one
+  fails with *cannot connect*.
 - **BLE** discovery matches the advertised names `TC66*` and `BT24-M`. A TC66C is probed with a real
   read before the entry is created, so an unrelated `BT24-M` module is rejected there. Both
   characteristic layouts are handled (`ffe9`/`ffe4`, and `ffe2`/`ffe1` on firmware 1.15). The
@@ -43,7 +51,7 @@ included.
 
 | Platform | Entities |
 | :--- | :--- |
-| sensor | Voltage, Current, Power, Load resistance, Temperature, Temperature (°F, disabled by default), D+ voltage, D− voltage, Charging mode (QC2/QC3/Apple/DCP/Samsung), Group 0–9 charge (mAh), Group 0–9 energy (mWh), Selected group charge/energy, Recorded charge/energy, Recording time, Screen (diagnostic); UM24C also: Selected data group |
+| sensor | Voltage, Current, Power, Load resistance, Temperature, Temperature (°F, disabled by default), D+ voltage, D− voltage, Charging mode (QC2/QC3/Apple/DCP/Samsung), Group 0–9 charge (mAh), Group 0–9 energy (mWh) (groups 1–9 disabled by default), Selected group charge/energy, Recorded charge/energy, Recording time, Screen (diagnostic); UM24C also: Selected data group |
 | binary_sensor | Recording |
 | button | Next screen, Rotate screen, Clear data group; UM25C/UM34C: Previous screen; UM24C: Next data group (`0xF3` means that on the UM24C) |
 | number | Screen brightness (0–5), Screen timeout (0–9 min), Recording threshold (0.00–0.30 A) |
@@ -56,12 +64,14 @@ each model and sets the display precision to match.
 
 | Platform | Entities |
 | :--- | :--- |
-| sensor | Voltage, Current, Power, Load resistance, Temperature, D+ voltage, D− voltage, Group 0/1 charge, Group 0/1 energy |
+| sensor | Voltage, Current, Power, Load resistance, Temperature, D+ voltage, D− voltage, Group 0/1 charge, Group 0/1 energy (group 1 disabled by default) |
 | button | Next screen, Previous screen, Rotate screen |
 | device info | Firmware version and serial number from the meter |
 
-Charge and energy sensors use `state_class: total_increasing`, so clearing a group counts as a
-meter reset. Energy has `device_class: energy` in mWh. Charge has no device class because HA does
+Group and recorded charge and energy sensors use `state_class: total_increasing`, so clearing a
+group counts as a meter reset. *Selected group* charge/energy has no state class: switching groups
+makes it jump both ways. Charging mode is unknown (no state) for mode IDs the integration does
+not recognise. Energy has `device_class: energy` in mWh. Charge has no device class because HA does
 not define one.
 
 ### Via rd-usb
@@ -77,7 +87,11 @@ rd-usb relays only part of the meter data. The integration creates:
 selected group, recording time and flag, screen index, firmware and serial number, and every
 button, number and select. rd-usb has no command channel to the meter. The sensors are keyed
 exactly like their direct-mode counterparts. The integration follows the meter rd-usb is
-configured for; pick the meter type and its address in rd-usb's own setup.
+configured for; pick the meter type and its address in rd-usb's own setup. rd-usb versions such
+as `UM34C`, `UM34C-Serial` and `UM34C Serial` all map to the UM34C. If rd-usb's start page marks
+no meter type (seen live when its config holds the label `UM34C Serial` rather than the option
+value), setup asks which meter it is, and the switch refuses to start a session rather than guess
+the type rd-usb should open.
 
 ### Switching an entry between direct and rd-usb
 
@@ -98,12 +112,15 @@ in one of these ways:
 | :--- | :--- |
 | `version` | rd-usb version, informational |
 | `path` | the `--prefix` rd-usb runs with, e.g. `/` or `/rd-usb` (default `/`) |
-| `ingress` | `1` if the server is reachable only through Home Assistant ingress. Such servers are skipped, because the integration needs a plain HTTP port. `0` or absent otherwise. |
+| `ingress` | `1` if `path` is the add-on's ingress path, `/api/hassio_ingress/<token>/`, served on the advertised address and port. The token then identifies the server. `0` or absent otherwise. |
 
 A generic `_http._tcp.local.` service is accepted too if it carries the TXT record
 `service=rd-usb`. Other web servers are ignored. The discovered entry's unique ID is
-`rdusb_<hostname without .local>.local:<port>`, for example `rdusb_nas.local:5010`. A later
-announcement with a new address updates the stored URL.
+`rdusb_<hostname>:<port>` plus `/<path>` when the path is not `/`, for example
+`rdusb_nas.local:5010` or `rdusb_nas.local:5010/rd-usb`. Behind ingress it is
+`rdusb_ingress_<token>`, whichever way the server was found. A later announcement with a new
+address updates only the host and port, and only of entries that discovery created; a URL typed in
+by hand is never rewritten.
 
 Example with Avahi (`/etc/avahi/services/rd-usb.service`):
 
@@ -123,7 +140,8 @@ Example with Avahi (`/etc/avahi/services/rd-usb.service`):
 **Supervisor discovery (add-on):** the sibling add-on
 [`hass-ruideng-usb-ble-addon`](../hass-ruideng-usb-ble-addon) declares
 `discovery: [ruideng_usb_meter]` and posts `{"host": "<add-on hostname>", "port": <port>,
-"path": "/"}` (`path` is optional). The entry's unique ID is `rdusb_<host>:<port>`.
+"path": "/"}` (`path` is optional; an ingress path is allowed). The unique ID follows the same
+rules as mDNS: `rdusb_<host>:<port>[/<path>]`, or `rdusb_ingress_<token>` for an ingress path.
 
 Discovery finds rd-usb **servers**. Each server measures one meter at a time, the one set up in
 its UI, so one entry is created per server. TC66C BLE discovery is separate and unchanged.
@@ -133,18 +151,24 @@ its UI, so one entry is created per server. TC66C BLE discovery is separate and 
 Through Marketplace (HACS) as a custom repository, or by copying
 `custom_components/ruideng_usb_meter` into `/config/custom_components/`. Add the integration under
 *Settings → Devices & services*. Options: poll interval (1–3600 s, default 5 s) and the transport
-switch.
+switch. For Bluetooth classic entries also the local adapter MAC.
 
 ## Known limitations
 
-- Not yet tested with a real meter.
+- Verified with real UM34C frames (fixtures in `tests/fixtures/`) and a live rd-usb session; the
+  integration itself has not yet run against real hardware inside Home Assistant.
 - TC66 load resistance is divided by 10, following rd-usb. The sigrok wiki says 100.
-- The UM34C frame checksum is not verified (its algorithm is not reliably documented). UM24C and
-  UM25C frames are checked against the `0xFFF1` trailer.
+- UM34C frames are checked with their XOR checksum (byte 129 over 32 fixed byte positions),
+  confirmed on three frames from a real UM34C. UM24C and UM25C frames are checked against the
+  `0xFFF1` trailer.
+- The TC66 reports temperature in the unit set on the meter; if it is set to °F the Temperature
+  sensor shows that number as °C.
 - Bluetooth classic depends on the host's BlueZ pairing state. There is no in-app pairing.
 - rd-usb mode: values arrive at rd-usb's own rate. Entities go unavailable when rd-usb disconnects
-  from the meter or sends nothing for max(30 s, 5 × poll interval). Servers behind HA ingress are
-  not supported.
+  from the meter or sends nothing for max(30 s, 5 × poll interval). Ingress-only servers are
+  accepted and identified by their token, but this path is untested: Home Assistant's ingress
+  proxy normally requires an authenticated session, so an unauthenticated request to the ingress
+  path may be refused. Expose rd-usb's own port when you can.
 - Only one client should talk to a meter at a time. Do not run rd-usb (or the vendor app) and a
   direct connection to the same meter together.
 

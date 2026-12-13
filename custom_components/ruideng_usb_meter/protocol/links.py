@@ -6,6 +6,8 @@ Every method here blocks; callers run them in an executor thread.
 from __future__ import annotations
 
 import socket
+import time
+from collections.abc import Callable
 from typing import Protocol
 
 import serial
@@ -14,6 +16,8 @@ from .errors import TransportError
 
 READ_TIMEOUT = 1.0
 CONNECT_TIMEOUT = 15.0
+MIN_BACKOFF = 5.0
+MAX_BACKOFF = 300.0
 
 
 class StreamLink(Protocol):
@@ -42,13 +46,28 @@ class StreamLink(Protocol):
 
 
 class RfcommLink:
-    """Bluetooth classic serial port profile over a kernel RFCOMM socket (Linux/BlueZ)."""
+    """Bluetooth classic serial port profile over a kernel RFCOMM socket (Linux/BlueZ).
 
-    def __init__(self, address: str, channel: int) -> None:
-        """Store the target; nothing connects until :meth:`open`."""
+    Every connect attempt pages the meter, which keeps the adapter busy for seconds when the
+    meter is off. After a failure, further attempts are refused without paging until a backoff
+    delay has passed; the delay doubles per failure up to :data:`MAX_BACKOFF`.
+    """
+
+    def __init__(
+        self,
+        address: str,
+        channel: int,
+        adapter: str | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Store the target; ``adapter`` is the local adapter's address to bind to, if any."""
         self._address = address
         self._channel = channel
+        self._adapter = adapter
+        self._clock = clock
         self._socket: socket.socket | None = None
+        self._failures = 0
+        self._next_attempt = 0.0
 
     @property
     def is_open(self) -> bool:
@@ -56,9 +75,24 @@ class RfcommLink:
         return self._socket is not None
 
     def open(self) -> None:
-        """Connect the RFCOMM socket."""
+        """Connect the RFCOMM socket, unless still backing off from a failure."""
         if self._socket is not None:
             return
+        remaining = self._next_attempt - self._clock()
+        if remaining > 0:
+            msg = f"{self._address} was unreachable; next attempt in {remaining:.0f} s"
+            raise TransportError(msg)
+        try:
+            self._socket = self._connect()
+        except TransportError:
+            self._failures += 1
+            delay = min(MIN_BACKOFF * 2 ** (self._failures - 1), MAX_BACKOFF)
+            self._next_attempt = self._clock() + delay
+            raise
+        self._failures = 0
+        self._next_attempt = 0.0
+
+    def _connect(self) -> socket.socket:
         try:
             sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
         except (AttributeError, OSError) as err:
@@ -66,13 +100,15 @@ class RfcommLink:
             raise TransportError(msg) from err
         sock.settimeout(CONNECT_TIMEOUT)
         try:
+            if self._adapter:
+                sock.bind((self._adapter, 0))
             sock.connect((self._address, self._channel))
         except OSError as err:
             sock.close()
             msg = f"Could not connect to {self._address} channel {self._channel}: {err}"
             raise TransportError(msg) from err
         sock.settimeout(READ_TIMEOUT)
-        self._socket = sock
+        return sock
 
     def close(self) -> None:
         """Close the socket."""
@@ -148,6 +184,8 @@ class SerialLink:
                 baudrate=self._baudrate,
                 timeout=READ_TIMEOUT,
                 write_timeout=READ_TIMEOUT,
+                # flock() the port so two integrations (or a probe) never share it silently.
+                exclusive=True,
             )
         except (serial.SerialException, ValueError) as err:
             msg = f"Could not open {self._port}: {err}"

@@ -79,7 +79,7 @@ UM_SENSOR_KEYS = {
 } | GROUP_KEYS
 
 
-@pytest.mark.usefixtures("sim")
+@pytest.mark.usefixtures("sim", "entity_registry_enabled_by_default")
 async def test_um25c_entities_and_states(hass: HomeAssistant) -> None:
     entry = await _setup(hass, Family.UM, "um25c")
     assert entry.state is ConfigEntryState.LOADED

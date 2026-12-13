@@ -31,7 +31,7 @@
         },
         "data_description": {
           "address": "Zum Beispiel 00:15:A3:00:12:34.",
-          "channel": "Die Messgeräte nutzen Kanal 1."
+          "channel": "Die Messgeräte nutzen Kanal 1. Sie veröffentlichen keinen SDP-Dienst, daher wird der Kanal wie eingegeben verwendet."
         }
       },
       "serial": {
@@ -53,7 +53,14 @@
         }
       },
       "rdusb_confirm": {
-        "description": "Das Messgerät über den rd-usb-Server unter {url} auslesen?"
+        "description": "Das vom rd-usb-Server unter {url} gelesene Messgerät hinzufügen? Home Assistant prüft, ob der Server antwortet."
+      },
+      "rdusb_model": {
+        "title": "Welches Messgerät liest rd-usb?",
+        "description": "Die rd-usb-Startseite nennt keinen ausgewählten Messgerätetyp. Wähle das Messgerät, mit dem rd-usb verbunden ist.",
+        "data": {
+          "model": "Modell"
+        }
       }
     },
     "error": {
@@ -67,7 +74,7 @@
       "already_configured": "Dieses Messgerät ist bereits eingerichtet.",
       "no_devices_found": "Kein Bluetooth-Adapter oder Proxy sieht ein TC66C.",
       "not_supported": "Dieses Bluetooth-Gerät ist kein unterstütztes Messgerät.",
-      "ingress_not_supported": "Dieser rd-usb-Server ist nur über Home-Assistant-Ingress erreichbar. Gib seinen Port im Netzwerk frei, damit sich die Integration verbinden kann."
+      "already_in_progress": "Die Einrichtung dieses Messgeräts läuft bereits."
     }
   },
   "options": {
@@ -81,7 +88,12 @@
       },
       "settings": {
         "data": {
-          "scan_interval": "Abfrageintervall"
+          "scan_interval": "Abfrageintervall",
+          "adapter": "Bluetooth-Adapter (MAC)"
+        },
+        "title": "Einstellungen",
+        "data_description": {
+          "adapter": "Optional. Die MAC des lokalen Adapters, über den verbunden wird, z. B. die des USB-Sticks. Leer lässt den Host wählen."
         }
       },
       "use_rdusb": {
@@ -98,7 +110,8 @@
     "error": {
       "invalid_url": "Gib eine http://- oder https://-Adresse ein.",
       "cannot_connect_rdusb": "Unter dieser Adresse antwortet kein rd-usb-Server.",
-      "rdusb_wrong_meter": "Dieser rd-usb-Server ist für einen anderen Messgerätetyp eingerichtet."
+      "rdusb_wrong_meter": "Dieser rd-usb-Server ist für einen anderen Messgerätetyp eingerichtet.",
+      "invalid_address": "Gib eine Bluetooth-Adresse aus sechs durch Doppelpunkte getrennten Hexadezimal-Paaren ein."
     }
   },
   "selector": {
@@ -176,7 +189,6 @@
       "charging_mode": {
         "name": "Lademodus",
         "state": {
-          "unknown": "Unbekannt",
           "qc2": "Quick Charge 2.0",
           "qc3": "Quick Charge 3.0",
           "apple_2_4a": "Apple 2,4 A",

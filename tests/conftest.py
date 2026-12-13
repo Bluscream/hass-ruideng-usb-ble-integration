@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from dataclasses import dataclass, field
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 import pytest
 from bleak.backends.device import BLEDevice
@@ -105,6 +105,7 @@ def ble_sim(monkeypatch: pytest.MonkeyPatch) -> BleSim:
     """Replace the BLE stack with a simulated TC66C."""
     simulator = BleSim()
     monkeypatch.setattr(meters, "establish_connection", simulator.establish)
+    monkeypatch.setattr(meters, "close_stale_connections_by_address", _no_stale_connections)
     monkeypatch.setattr(
         "custom_components.ruideng_usb_meter.coordinator.bluetooth.async_ble_device_from_address",
         simulator.lookup,
@@ -139,3 +140,18 @@ def tc66c_service_info(
         time=0,
         tx_power=None,
     )
+
+
+async def _no_stale_connections(_address: str) -> None:
+    """Stand in for close_stale_connections_by_address; there is no BlueZ in tests."""
+
+
+@pytest.fixture
+def entity_registry_enabled_by_default() -> Generator[None]:
+    """Enable entities that are off by default, as Home Assistant core's fixture of that name."""
+    with patch(
+        "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
+        new_callable=PropertyMock,
+        return_value=True,
+    ):
+        yield

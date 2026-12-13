@@ -125,6 +125,33 @@ def find_frame_start(buffer: bytes | bytearray) -> int:
     return -1
 
 
+# Bytes the UM34C XORs into its checksum byte 129, from libsigrok rdtech-um ``csum_ok_um34c``.
+UM34C_CHECKSUM_POSITIONS: Final = (
+    1, 3, 7, 9, 15, 17, 19, 23, 31, 39, 41, 45, 49, 53, 55, 57,
+    59, 63, 67, 69, 73, 79, 83, 89, 97, 99, 109, 111, 113, 119, 121, 127,
+)  # fmt: skip
+
+
+def um34c_checksum(frame: bytes | bytearray) -> int:
+    """XOR of the bytes the UM34C covers with its checksum."""
+    checksum = 0
+    for position in UM34C_CHECKSUM_POSITIONS:
+        checksum ^= frame[position]
+    return checksum
+
+
+def _check_trailer(model: UmModel, frame: bytes | bytearray) -> None:
+    if model is UmModel.UM34C:
+        if um34c_checksum(frame) != frame[129]:
+            msg = f"UM34C checksum 0x{frame[129]:02x} != 0x{um34c_checksum(frame):02x}"
+            raise FrameError(msg)
+        return
+    trailer = int.from_bytes(frame[128:130], "big")
+    if trailer != FRAME_TRAILER:
+        msg = f"UM frame trailer 0x{trailer:04x} is not 0x{FRAME_TRAILER:04x}"
+        raise FrameError(msg)
+
+
 def parse_frame(frame: bytes | bytearray) -> UmReading:
     """Decode one 130-byte frame.
 
@@ -141,12 +168,7 @@ def parse_frame(frame: bytes | bytearray) -> UmReading:
     except ValueError as err:
         msg = f"Unknown UM model identifier 0x{model_id:04x}"
         raise FrameError(msg) from err
-    # The UM34C replaces the 0xFFF1 trailer with an undocumented checksum, so only the other two
-    # models can be checked here.
-    trailer = int.from_bytes(frame[128:130], "big")
-    if model is not UmModel.UM34C and trailer != FRAME_TRAILER:
-        msg = f"UM frame trailer 0x{trailer:04x} is not 0x{FRAME_TRAILER:04x}"
-        raise FrameError(msg)
+    _check_trailer(model, frame)
 
     groups = tuple(
         DataGroup(*_GROUP.unpack_from(frame, 16 + index * _GROUP.size))
