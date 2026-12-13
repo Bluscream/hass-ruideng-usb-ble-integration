@@ -111,38 +111,41 @@ Home Assistant reopens it within 3 s, the service call fails and a repair issue 
 
 ## Entities
 
-### UM24C / UM25C / UM34C (direct)
+Values that change with every poll (live measurements and counters) are **disabled by default**,
+so a new meter does not flood the recorder. Enable the ones you want per entity (*Settings →
+Entities*, or the device page → *entities not shown*). Controls and values that rarely change are
+enabled. Existing installs keep each entity's current state: Home Assistant only applies these
+defaults when an entity is first registered.
 
-| Platform | Entities |
-| :--- | :--- |
-| sensor | Voltage, Current, Power, Load resistance, Temperature, Temperature (°F, disabled by default), Data plus voltage, Data minus voltage, Charging mode (QC2/QC3/Apple/DCP/Samsung), Group 0–9 charge (mAh), Group 0–9 energy (mWh) (groups 1–9 disabled by default), Selected group charge/energy, Recorded charge/energy, Recording time, Screen (diagnostic); UM24C also: Selected data group |
-| binary_sensor | Recording |
-| button | Next screen, Rotate screen, Clear data group; UM25C/UM34C: Previous screen; UM24C: Next data group |
-| number | Screen brightness (0–5), Screen timeout (0–9 min), Recording threshold (0.00–0.30 A) |
-| select | Data group (UM25C/UM34C only) |
+| Platform | Entity | Meters / path | Default |
+| :--- | :--- | :--- | :---: |
+| sensor | Voltage, Current, Power, Load resistance, Temperature | all | disabled |
+| sensor | Data plus voltage, Data minus voltage | all | disabled |
+| sensor | Temperature (°F) | UM direct | disabled |
+| sensor | Group 0–9 charge (mAh) / energy (mWh) | UM direct | disabled |
+| sensor | Group 0–1 charge / energy | TC66 direct (group 0 also via rd-usb) | disabled |
+| sensor | Selected group charge / energy | UM direct | disabled |
+| sensor | Recorded charge / energy | UM (direct and rd-usb) | disabled |
+| sensor | Recording time | UM direct | disabled |
+| sensor | Charging mode (QC2/QC3/Apple/DCP/Samsung) | UM (direct and rd-usb) | enabled |
+| sensor | Screen (diagnostic) | UM direct | enabled |
+| sensor | Selected data group | UM24C direct | enabled |
+| binary_sensor | Recording | UM direct | enabled |
+| button | Next screen, Rotate screen | all direct | enabled |
+| button | Previous screen | UM25C/UM34C, TC66 direct | enabled |
+| button | Clear data group | UM direct | enabled |
+| button | Next data group | UM24C direct | enabled |
+| number | Screen brightness (0–5), Screen timeout (0–9 min), Recording threshold (0.00–0.30 A) | UM direct | enabled |
+| select | Data group | UM25C/UM34C direct | enabled |
+| switch | Connected via rd-usb (starts and stops rd-usb's measurement) | rd-usb | enabled |
+
+TC66 direct entries also report firmware version and serial number in the device info.
 
 The UM25C reports mV and 0.1 mA; the UM24C and UM34C report 10 mV and mA. The integration scales
-each model and sets the display precision to match.
-
-### TC66 / TC66C (direct)
-
-| Platform | Entities |
-| :--- | :--- |
-| sensor | Voltage, Current, Power, Load resistance, Temperature, Data plus voltage, Data minus voltage, Group 0/1 charge, Group 0/1 energy (group 1 disabled by default) |
-| button | Next screen, Previous screen, Rotate screen |
-| device info | Firmware version and serial number from the meter |
-
-Group and recorded charge and energy sensors use `state_class: total_increasing`, so clearing a
-group counts as a meter reset. *Selected group* charge/energy has no state class. Energy has
-`device_class: energy` in mWh; charge has no device class because HA does not define one.
-
-### Via rd-usb
-
-| Platform | Entities |
-| :--- | :--- |
-| sensor | Voltage, Current, Power, Load resistance, Temperature, Data plus voltage, Data minus voltage; UM: Recorded charge/energy, Charging mode; TC66: Group 0 charge/energy |
-| switch | Connected via rd-usb: starts and stops rd-usb's measurement |
-
+each model and sets the display precision to match. Group and recorded charge and energy sensors
+use `state_class: total_increasing`, so clearing a group counts as a meter reset. *Selected
+group* charge/energy has no state class. Energy has `device_class: energy` in mWh; charge has no
+device class because HA does not define one.
 **Not available through rd-usb:** groups 1–9 (UM) and group 1 (TC66), the °F temperature,
 selected group, recording time and flag, screen index, firmware and serial number, and every
 button, number and select. rd-usb has no command channel to the meter. The sensors are keyed

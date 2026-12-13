@@ -121,6 +121,63 @@ async def test_um25c_entities_and_states(hass: HomeAssistant) -> None:
     assert device.manufacturer == "RuiDeng (RDTech)"
 
 
+def _enabled(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, bool]:
+    prefix = f"{entry.unique_id}_"
+    return {
+        f"{e.domain}.{e.unique_id.removeprefix(prefix)}": e.disabled_by is None
+        for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    }
+
+
+UM_ENABLED = {
+    "sensor.charging_mode",
+    "sensor.screen",
+    "binary_sensor.recording",
+    "button.next_screen",
+    "button.previous_screen",
+    "button.rotate_screen",
+    "button.clear_group",
+    "number.brightness",
+    "number.screen_timeout",
+    "number.record_threshold",
+    "select.data_group",
+}
+
+
+@pytest.mark.real_entity_defaults
+@pytest.mark.usefixtures("sim")
+async def test_um_live_measurements_disabled_by_default(hass: HomeAssistant) -> None:
+    entry = await _setup(hass, Family.UM, "um25c")
+    enabled = _enabled(hass, entry)
+    assert {key for key, on in enabled.items() if on} == UM_ENABLED
+    # Every live value and counter is off until the user enables it.
+    assert {key for key, on in enabled.items() if not on} == {
+        f"sensor.{key}" for key in UM_SENSOR_KEYS - {"charging_mode", "screen"}
+    }
+
+
+@pytest.mark.real_entity_defaults
+async def test_um24c_selected_group_enabled_by_default(hass: HomeAssistant, sim: MeterSim) -> None:
+    sim.um.model = UmModel.UM24C
+    entry = await _setup(hass, Family.UM, "um24c")
+    enabled = _enabled(hass, entry)
+    assert enabled["sensor.selected_group"]
+    assert enabled["button.next_group"]
+    assert not enabled["sensor.voltage"]
+
+
+@pytest.mark.real_entity_defaults
+@pytest.mark.usefixtures("sim")
+async def test_tc66_live_measurements_disabled_by_default(hass: HomeAssistant) -> None:
+    entry = await _setup(hass, Family.TC66, "tc66")
+    enabled = _enabled(hass, entry)
+    assert {key for key, on in enabled.items() if on} == {
+        "button.next_screen",
+        "button.previous_screen",
+        "button.rotate_screen",
+    }
+
+
 async def test_um24c_has_next_group_instead_of_select(hass: HomeAssistant, sim: MeterSim) -> None:
     sim.um.model = UmModel.UM24C
     entry = await _setup(hass, Family.UM, "um24c")

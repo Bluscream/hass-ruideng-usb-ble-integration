@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -35,6 +34,11 @@ from .protocol.um import GROUP_COUNT as UM_GROUP_COUNT
 from .protocol.um import ChargingMode, UmModel, UmReading
 
 PARALLEL_UPDATES = 0
+
+# Sensors that rarely change on their own stay enabled. Every live measurement and counter
+# (voltage, current, groups, records, ...) changes with every poll and is disabled by default;
+# enable the ones you need per entity. Existing registry entries keep their current state.
+ENABLED_BY_DEFAULT = frozenset({"charging_mode", "screen", "selected_group"})
 
 OHM = "Ω"
 MILLIAMPERE_HOUR = "mAh"
@@ -141,15 +145,6 @@ def _energy[R: Reading](
 
 
 def _group[R: UmReading | TcReading](index: int) -> list[RdSensorDescription[R]]:
-    # Only group 0 is on by default; the other groups are rarely used and add 18 entities.
-    descriptions: list[RdSensorDescription[R]] = _group_all(index)
-    return [
-        dataclasses.replace(description, entity_registry_enabled_default=index == 0)
-        for description in descriptions
-    ]
-
-
-def _group_all[R: UmReading | TcReading](index: int) -> list[RdSensorDescription[R]]:
     return [
         _charge(
             f"group_{index}_charge",
@@ -173,7 +168,6 @@ UM_SPECIFIC: tuple[RdSensorDescription[UmReading], ...] = (
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
-        entity_registry_enabled_default=False,
         value_fn=lambda r: r.temperature_f,
     ),
     RdSensorDescription[UmReading](
@@ -320,6 +314,7 @@ class RdSensor[R: Reading](RdTechEntity[R], SensorEntity):
     ) -> None:
         """Bind the description."""
         super().__init__(coordinator, description)
+        self._attr_entity_registry_enabled_default = description.key in ENABLED_BY_DEFAULT
 
     @property
     def native_value(self) -> StateType:

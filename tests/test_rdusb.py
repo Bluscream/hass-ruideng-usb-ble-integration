@@ -517,6 +517,21 @@ async def test_pushed_updates(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
     assert socket.shutdowns == 1
 
 
+@pytest.mark.real_entity_defaults
+async def test_rdusb_defaults_enable_only_switch_and_mode(
+    hass: HomeAssistant, rdusb: RdUsbSim
+) -> None:
+    entry = _rdusb_entry()
+    await _setup(hass, entry)
+    enabled = {
+        f"{e.domain}.{e.unique_id.removeprefix('rdusb_nas:5010_')}"
+        for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        if e.disabled_by is None
+    }
+    assert enabled == {"switch.rdusb_connected", "sensor.charging_mode"}
+    assert rdusb.sockets.last.connected
+
+
 async def test_switch_starts_and_stops_rdusb(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
     rdusb.serve(status="Disconnected")
     entry = _rdusb_entry()

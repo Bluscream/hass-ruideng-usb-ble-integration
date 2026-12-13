@@ -147,12 +147,24 @@ async def _no_stale_connections(_address: str) -> None:
     """Stand in for close_stale_connections_by_address; there is no BlueZ in tests."""
 
 
-@pytest.fixture
-def entity_registry_enabled_by_default() -> Generator[None]:
-    """Enable entities that are off by default, as Home Assistant core's fixture of that name."""
+@pytest.fixture(autouse=True)
+def entity_registry_enabled_by_default(request: pytest.FixtureRequest) -> Generator[None]:
+    """Enable entities that are off by default, as Home Assistant core's fixture of that name.
+
+    Most measurements are disabled by default, so tests that read states enable everything;
+    tests marked ``real_entity_defaults`` see the integration's own defaults.
+    """
+    if request.node.get_closest_marker("real_entity_defaults"):
+        yield
+        return
     with patch(
         "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
         new_callable=PropertyMock,
         return_value=True,
     ):
         yield
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Register the marker for tests that check default enablement."""
+    config.addinivalue_line("markers", "real_entity_defaults: keep entity enabled defaults")
