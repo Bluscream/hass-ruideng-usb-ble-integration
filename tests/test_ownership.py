@@ -42,7 +42,7 @@ from custom_components.ruideng_usb_meter.protocol.rdusb import (
 )
 from custom_components.ruideng_usb_meter.protocol.um import UmModel
 
-from .conftest import MeterSim, tc66c_service_info
+from .conftest import MeterSim, issue_of, tc66c_service_info
 from .rdusb_fakes import LIVE_INDEX, index_html
 
 MAC = "00:16:A6:00:1C:E3"
@@ -198,17 +198,13 @@ def _create_issue(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     )
 
 
-def _issue(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
-    return ir.async_get(hass).async_get_issue(DOMAIN, ownership.issue_id(entry))
-
-
 async def test_issue_cleared_when_release_turned_off(
     hass: HomeAssistant, holder: FakeHolder
 ) -> None:
     entry = _direct_entry(hass, **{CONF_RELEASE_RDUSB: False})
     _create_issue(hass, entry)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    assert _issue(hass, entry) is None
+    assert issue_of(hass, entry) is None
     assert holder.events == []
 
 
@@ -220,10 +216,10 @@ async def test_issue_cleared_for_rdusb_transport(hass: HomeAssistant, holder: Fa
     entry.add_to_hass(hass)
     _create_issue(hass, entry)
     await ownership.async_release_meter(hass, entry)
-    assert _issue(hass, entry) is None
+    assert issue_of(hass, entry) is None
     _create_issue(hass, entry)
     await ownership.async_check_holder(hass, entry)
-    assert _issue(hass, entry) is None
+    assert issue_of(hass, entry) is None
     assert holder.events == []
 
 
@@ -233,7 +229,7 @@ async def test_issue_removed_with_entry(hass: HomeAssistant, holder: FakeHolder)
     assert await hass.config_entries.async_setup(entry.entry_id)
     _create_issue(hass, entry)
     await hass.config_entries.async_remove(entry.entry_id)
-    assert _issue(hass, entry) is None
+    assert issue_of(hass, entry) is None
 
 
 async def test_failed_poll_reports_holder_without_closing_it(
@@ -251,7 +247,7 @@ async def test_failed_poll_reports_holder_without_closing_it(
     assert not coordinator.last_update_success
     await coordinator.async_refresh()
     assert "close" not in holder.events
-    issue = _issue(hass, entry)
+    issue = issue_of(hass, entry)
     assert issue is not None
     assert issue.translation_key == "meter_in_use"
     # rd-usb lets go: the next check clears the issue.
@@ -259,7 +255,7 @@ async def test_failed_poll_reports_holder_without_closing_it(
     holder.sim.silent = False
     # The first successful read clears it, without waiting for the next holder check.
     await coordinator.async_refresh()
-    assert _issue(hass, entry) is None
+    assert issue_of(hass, entry) is None
     assert coordinator.last_update_success
     assert "close" not in holder.events
 

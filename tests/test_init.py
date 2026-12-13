@@ -29,7 +29,7 @@ from custom_components.ruideng_usb_meter.const import (
 )
 from custom_components.ruideng_usb_meter.protocol.um import UmModel
 
-from .conftest import BleSim, MeterSim
+from .conftest import BleSim, MeterSim, entity_id_of
 
 
 async def _setup(hass: HomeAssistant, family: Family, unique_id: str) -> MockConfigEntry:
@@ -48,12 +48,6 @@ async def _setup(hass: HomeAssistant, family: Family, unique_id: str) -> MockCon
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
-
-
-def _entity_id(hass: HomeAssistant, platform: str, entry: MockConfigEntry, key: str) -> str:
-    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{entry.unique_id}_{key}")
-    assert entity_id is not None, f"{platform} {key} missing"
-    return entity_id
 
 
 def _keys(hass: HomeAssistant, entry: MockConfigEntry, platform: str) -> set[str]:
@@ -100,24 +94,24 @@ async def test_um25c_entities_and_states(hass: HomeAssistant) -> None:
     assert _keys(hass, entry, "number") == {"brightness", "screen_timeout", "record_threshold"}
     assert _keys(hass, entry, "select") == {"data_group"}
 
-    voltage = hass.states.get(_entity_id(hass, "sensor", entry, "voltage"))
+    voltage = hass.states.get(entity_id_of(hass, "sensor", entry, "voltage"))
     assert voltage is not None
     assert float(voltage.state) == pytest.approx(5.123)
-    group = hass.states.get(_entity_id(hass, "sensor", entry, "group_9_energy"))
+    group = hass.states.get(entity_id_of(hass, "sensor", entry, "group_9_energy"))
     assert group is not None
     assert group.state == "900"
     assert group.attributes["friendly_name"] == "Meter Group 9 energy"
     assert group.attributes["state_class"] == "total_increasing"
-    selected = hass.states.get(_entity_id(hass, "sensor", entry, "selected_group_charge"))
+    selected = hass.states.get(entity_id_of(hass, "sensor", entry, "selected_group_charge"))
     assert selected is not None
     assert selected.state == "30"
-    mode = hass.states.get(_entity_id(hass, "sensor", entry, "charging_mode"))
+    mode = hass.states.get(entity_id_of(hass, "sensor", entry, "charging_mode"))
     assert mode is not None
     assert mode.state == "qc3"
-    recording = hass.states.get(_entity_id(hass, "binary_sensor", entry, "recording"))
+    recording = hass.states.get(entity_id_of(hass, "binary_sensor", entry, "recording"))
     assert recording is not None
     assert recording.state == "on"
-    data_group = hass.states.get(_entity_id(hass, "select", entry, "data_group"))
+    data_group = hass.states.get(entity_id_of(hass, "select", entry, "data_group"))
     assert data_group is not None
     assert data_group.state == "3"
 
@@ -218,7 +212,7 @@ async def test_um_commands(
     await hass.services.async_call(
         platform,
         service,
-        {"entity_id": _entity_id(hass, platform, entry, key), **data},
+        {"entity_id": entity_id_of(hass, platform, entry, key), **data},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -229,7 +223,7 @@ async def test_um_commands(
 
 async def test_unavailable_while_meter_silent(hass: HomeAssistant, sim: MeterSim) -> None:
     entry = await _setup(hass, Family.UM, "um25c")
-    entity_id = _entity_id(hass, "sensor", entry, "voltage")
+    entity_id = entity_id_of(hass, "sensor", entry, "voltage")
     sim.silent = True
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -315,7 +309,7 @@ async def test_tc66_serial(hass: HomeAssistant, sim: MeterSim) -> None:
     await hass.services.async_call(
         "button",
         "press",
-        {"entity_id": _entity_id(hass, "button", entry, "rotate_screen")},
+        {"entity_id": entity_id_of(hass, "button", entry, "rotate_screen")},
         blocking=True,
     )
     assert b"rotat" in sim.writes
@@ -337,7 +331,7 @@ async def test_tc66c_ble(hass: HomeAssistant, ble_sim: BleSim) -> None:
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
-    power = hass.states.get(_entity_id(hass, "sensor", entry, "power"))
+    power = hass.states.get(entity_id_of(hass, "sensor", entry, "power"))
     assert power is not None
     assert float(power.state) == pytest.approx(6.325)
     device = dr.async_get(hass).async_get_device_by_identifier(

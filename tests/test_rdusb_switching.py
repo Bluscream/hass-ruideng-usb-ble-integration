@@ -31,13 +31,13 @@ from custom_components.ruideng_usb_meter.const import (
 )
 from custom_components.ruideng_usb_meter.protocol.um import UmModel
 
-from .conftest import MeterSim, RdUsbSim
+from .conftest import MAC, MeterSim, RdUsbSim, entity_id_of, setup_entry, state_of, use_rdusb
 from .rdusb_fakes import (
     LIVE_INDEX,
     FakeSocket,
     update_payload,
 )
-from .test_rdusb import BASE, MAC, _entity_id, _setup, _state
+from .test_rdusb import BASE
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
@@ -74,9 +74,9 @@ async def test_switch_direct_entry_to_rdusb_and_back(
             CONF_MODEL: "UM25C",
         },
     )
-    await _setup(hass, entry)
-    voltage = _entity_id(hass, "sensor", entry, "voltage")
-    group = _entity_id(hass, "sensor", entry, "group_5_energy")
+    await setup_entry(hass, entry)
+    voltage = entity_id_of(hass, "sensor", entry, "voltage")
+    group = entity_id_of(hass, "sensor", entry, "group_5_energy")
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["menu_options"] == ["settings", "use_rdusb"]
@@ -98,9 +98,9 @@ async def test_switch_direct_entry_to_rdusb_and_back(
     await rdusb.sockets.last.fire("update", update_payload(voltage=5.2))
     await hass.async_block_till_done(wait_background_tasks=True)
     # Same entity, now fed by rd-usb; values rd-usb lacks keep their entity but are unavailable.
-    assert _entity_id(hass, "sensor", entry, "voltage") == voltage
-    assert float(_state(hass, voltage)) == pytest.approx(5.2)
-    assert _state(hass, group) == STATE_UNAVAILABLE
+    assert entity_id_of(hass, "sensor", entry, "voltage") == voltage
+    assert float(state_of(hass, voltage)) == pytest.approx(5.2)
+    assert state_of(hass, group) == STATE_UNAVAILABLE
 
     # rd-usb has let go of the meter (the release itself is covered by the hand-back tests).
     rdusb.serve(status="Disconnected")
@@ -113,8 +113,8 @@ async def test_switch_direct_entry_to_rdusb_and_back(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.data[CONF_TRANSPORT] == Transport.SERIAL
     assert CONF_DIRECT_TRANSPORT not in entry.data
-    assert float(_state(hass, voltage)) == pytest.approx(5.123)
-    assert _state(hass, group) == "500"
+    assert float(state_of(hass, voltage)) == pytest.approx(5.123)
+    assert state_of(hass, group) == "500"
 
 
 @pytest.mark.real_entity_defaults
@@ -135,11 +135,11 @@ async def test_transport_switch_keeps_user_choices_and_adds_rdusb_switch(
         options={CONF_RELEASE_RDUSB: False},
     )
     sim.um.model = UmModel.UM34C
-    await _setup(hass, entry)
+    await setup_entry(hass, entry)
     registry = er.async_get(hass)
-    mode = _entity_id(hass, "sensor", entry, "charging_mode")
+    mode = entity_id_of(hass, "sensor", entry, "charging_mode")
     registry.async_update_entity(mode, disabled_by=er.RegistryEntryDisabler.USER)
-    voltage = _entity_id(hass, "sensor", entry, "voltage")
+    voltage = entity_id_of(hass, "sensor", entry, "voltage")
     registry.async_update_entity(voltage, disabled_by=None)
     assert registry.async_get_entity_id("switch", DOMAIN, f"{MAC}_rdusb_connected") is None
     rdusb.serve(version="UM34C")
@@ -163,10 +163,10 @@ async def test_transport_switch_keeps_user_choices_and_adds_rdusb_switch(
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.state is ConfigEntryState.LOADED
     assert snapshot() == before
-    switch = _entity_id(hass, "switch", entry, "rdusb_connected")
+    switch = entity_id_of(hass, "switch", entry, "rdusb_connected")
     assert registry.async_get(switch) is not None
     assert registry.async_get(switch).disabled_by is None  # type: ignore[union-attr]
-    assert _state(hass, switch) == STATE_ON
+    assert state_of(hass, switch) == STATE_ON
 
     rdusb.serve(status="Disconnected")
     result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -178,7 +178,7 @@ async def test_transport_switch_keeps_user_choices_and_adds_rdusb_switch(
     assert entry.data[CONF_TRANSPORT] == Transport.RFCOMM
     assert snapshot() == before
     # In direct mode nothing provides the switch any more.
-    assert _state(hass, switch) == STATE_UNAVAILABLE
+    assert state_of(hass, switch) == STATE_UNAVAILABLE
 
 
 def _rfcomm_entry(sim: MeterSim) -> MockConfigEntry:
@@ -198,18 +198,6 @@ def _rfcomm_entry(sim: MeterSim) -> MockConfigEntry:
     )
 
 
-async def _use_rdusb(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, Any]:
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "use_rdusb"}
-    )
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_RDUSB_URL: BASE}
-    )
-    await hass.async_block_till_done(wait_background_tasks=True)
-    return dict(result)
-
-
 async def test_use_rdusb_hands_meter_to_idle_server(
     hass: HomeAssistant, sim: MeterSim, rdusb: RdUsbSim
 ) -> None:
@@ -219,7 +207,7 @@ async def test_use_rdusb_hands_meter_to_idle_server(
     assert page != LIVE_INDEX
     rdusb.http.get(BASE, text=page)
     entry = _rfcomm_entry(sim)
-    await _setup(hass, entry)
+    await setup_entry(hass, entry)
     links_open: list[bool] = []
     rdusb.sockets.replies = {"open": ["connecting", "connected"]}
 
@@ -230,7 +218,7 @@ async def test_use_rdusb_hands_meter_to_idle_server(
         await real_connect(self, url, **options)
 
     with patch.object(FakeSocket, "connect", connect):
-        result = await _use_rdusb(hass, entry)
+        result = await use_rdusb(hass, entry, BASE)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     # The direct link was closed before rd-usb was contacted.
     assert links_open == [False, False]
@@ -239,12 +227,14 @@ async def test_use_rdusb_hands_meter_to_idle_server(
     assert entry.data[CONF_TRANSPORT] == Transport.RDUSB
     assert entry.state is ConfigEntryState.LOADED
 
-    switch = _entity_id(hass, "switch", entry, "rdusb_connected")
+    switch = entity_id_of(hass, "switch", entry, "rdusb_connected")
     await rdusb.sockets.last.fire("connected")
     await rdusb.sockets.last.fire("update", update_payload(voltage=5.31))
     await hass.async_block_till_done(wait_background_tasks=True)
-    assert _state(hass, switch) == STATE_ON
-    assert float(_state(hass, _entity_id(hass, "sensor", entry, "voltage"))) == pytest.approx(5.31)
+    assert state_of(hass, switch) == STATE_ON
+    assert float(state_of(hass, entity_id_of(hass, "sensor", entry, "voltage"))) == pytest.approx(
+        5.31
+    )
 
 
 def _switched_entry(sim: MeterSim) -> MockConfigEntry:
@@ -292,7 +282,7 @@ async def test_use_direct_closes_own_server_without_mac(
     """Live: the add-on's pty bridge (UM34C-Serial, no MAC on its page) kept the meter."""
     rdusb.serve(version="UM34C-Serial", status="Connected")
     entry = _switched_entry(sim)
-    await _setup(hass, entry)
+    await setup_entry(hass, entry)
     real_emit = FakeSocket.emit
 
     async def emit(self: FakeSocket, event: str, data: object = None) -> None:
@@ -306,7 +296,7 @@ async def test_use_direct_closes_own_server_without_mac(
     assert any(("close", None) in socket.emitted for socket in rdusb.sockets.sockets)
     assert entry.data[CONF_TRANSPORT] == Transport.RFCOMM
     assert entry.state is ConfigEntryState.LOADED
-    assert float(_state(hass, _entity_id(hass, "sensor", entry, "voltage"))) > 0
+    assert float(state_of(hass, entity_id_of(hass, "sensor", entry, "voltage"))) > 0
 
 
 @pytest.mark.usefixtures("quick_release")
@@ -315,7 +305,7 @@ async def test_use_direct_rolls_back_when_server_keeps_meter(
 ) -> None:
     rdusb.serve(version="UM34C-Serial", status="Connected")
     entry = _switched_entry(sim)
-    await _setup(hass, entry)
+    await setup_entry(hass, entry)
     result = await _use_direct(hass, entry)
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "held_by_rdusb"}
@@ -331,16 +321,16 @@ async def test_use_rdusb_failure_keeps_direct_entry(
 ) -> None:
     rdusb.serve(status="Disconnected")
     entry = _rfcomm_entry(sim)
-    await _setup(hass, entry)
+    await setup_entry(hass, entry)
     # rd-usb never reports Connected.
     with patch("custom_components.ruideng_usb_meter.options_flow.OPEN_TIMEOUT", 0.1):
-        result = await _use_rdusb(hass, entry)
+        result = await use_rdusb(hass, entry, BASE)
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "rdusb_open_failed"}
     assert "did not connect" in result["description_placeholders"]["error"]
     assert entry.data[CONF_TRANSPORT] == Transport.RFCOMM
     assert entry.state is ConfigEntryState.LOADED
-    assert float(_state(hass, _entity_id(hass, "sensor", entry, "voltage"))) > 0
+    assert float(state_of(hass, entity_id_of(hass, "sensor", entry, "voltage"))) > 0
 
 
 async def test_switch_rejects_wrong_meter_type(
@@ -357,7 +347,7 @@ async def test_switch_rejects_wrong_meter_type(
             CONF_MODEL: "UM25C",
         },
     )
-    await _setup(hass, entry)
+    await setup_entry(hass, entry)
     assert sim.links
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(

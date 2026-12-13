@@ -24,13 +24,6 @@ from .fakes import FakeBleClient, FakeLink, ble_client
 from .frames import TcFields, UmFields, tc_response, um_frame
 
 
-@pytest.fixture(autouse=True)
-def fast_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(meters, "RESPONSE_TIMEOUT", 0.2)
-    monkeypatch.setattr(meters, "UM_RESPONSE_TIMEOUT", 0.2)
-    monkeypatch.setattr(meters, "UM_COMMAND_SETTLE", 0)
-
-
 def _replies(frame: bytes) -> FakeLink:
     return FakeLink(respond=lambda data: frame if data == UmCommand.REQUEST_DATA else b"")
 

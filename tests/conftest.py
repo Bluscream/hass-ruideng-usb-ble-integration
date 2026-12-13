@@ -4,14 +4,21 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from dataclasses import dataclass, field
+from typing import Any
 from unittest.mock import PropertyMock, patch
 
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
+from custom_components.ruideng_usb_meter import ownership
+from custom_components.ruideng_usb_meter.const import CONF_RDUSB_URL, DOMAIN
 from custom_components.ruideng_usb_meter.protocol import meters
 from custom_components.ruideng_usb_meter.protocol.tc import TcCommand
 from custom_components.ruideng_usb_meter.protocol.um import UmCommand
@@ -196,3 +203,45 @@ def rdusb(aioclient_mock: AiohttpClientMocker) -> Generator[RdUsbSim]:
         simulator = RdUsbSim(factory, aioclient_mock)
         simulator.serve()
         yield simulator
+
+
+MAC = "00:16:A6:00:1C:E3"
+
+
+async def setup_entry(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Add ``entry`` and set it up."""
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def entity_id_of(hass: HomeAssistant, platform: str, entry: MockConfigEntry, key: str) -> str:
+    """Return the entity ID of the entry's entity with unique-ID suffix ``key``."""
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{entry.unique_id}_{key}")
+    assert entity_id is not None, f"{platform} {key} missing"
+    return entity_id
+
+
+def state_of(hass: HomeAssistant, entity_id: str) -> str:
+    """Return the state of ``entity_id``, which must exist."""
+    state = hass.states.get(entity_id)
+    assert state is not None
+    return state.state
+
+
+def issue_of(hass: HomeAssistant, entry: MockConfigEntry) -> ir.IssueEntry | None:
+    """Return the entry's repair issue, if any."""
+    return ir.async_get(hass).async_get_issue(DOMAIN, ownership.issue_id(entry))
+
+
+async def use_rdusb(hass: HomeAssistant, entry: MockConfigEntry, url: str) -> dict[str, Any]:
+    """Run options -> Read through an rd-usb server instead, with ``url``."""
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "use_rdusb"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_RDUSB_URL: url}
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    return dict(result)
