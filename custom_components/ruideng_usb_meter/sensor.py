@@ -24,8 +24,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .coordinator import RdTechConfigEntry, RdTechCoordinator, UmRuntime
+from .const import CONF_MODEL, Family
+from .coordinator import RdTechConfigEntry, RdTechCoordinator, Reading, TcRuntime, UmRuntime
 from .entity import RdTechEntity
+from .protocol.rdusb import RdUsbReading
 from .protocol.tc import GROUP_COUNT as TC_GROUP_COUNT
 from .protocol.tc import TcReading
 from .protocol.um import GROUP_COUNT as UM_GROUP_COUNT
@@ -38,13 +40,13 @@ MILLIAMPERE_HOUR = "mAh"
 
 
 @dataclass(frozen=True, kw_only=True)
-class RdSensorDescription[R: UmReading | TcReading](SensorEntityDescription):
+class RdSensorDescription[R: Reading](SensorEntityDescription):
     """A sensor and how to read its value."""
 
     value_fn: Callable[[R], StateType]
 
 
-def _electrical[R: UmReading | TcReading](
+def _electrical[R: Reading](
     voltage_precision: int, current_precision: int
 ) -> list[RdSensorDescription[R]]:
     """Sensors both families report with identical meaning."""
@@ -109,7 +111,7 @@ def _electrical[R: UmReading | TcReading](
     ]
 
 
-def _charge[R: UmReading | TcReading](
+def _charge[R: Reading](
     key: str, translation_key: str, value_fn: Callable[[R], StateType], group: int | None = None
 ) -> RdSensorDescription[R]:
     # No charge device class exists; total_increasing still treats a cleared group as a reset.
@@ -123,7 +125,7 @@ def _charge[R: UmReading | TcReading](
     )
 
 
-def _energy[R: UmReading | TcReading](
+def _energy[R: Reading](
     key: str, translation_key: str, value_fn: Callable[[R], StateType], group: int | None = None
 ) -> RdSensorDescription[R]:
     return RdSensorDescription[R](
@@ -234,17 +236,61 @@ async def async_setup_entry(
     entry: RdTechConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the sensors matching the meter's model."""
+    """Add the sensors matching the meter's model and transport."""
     runtime = entry.runtime_data
     if isinstance(runtime, UmRuntime):
         um = runtime.coordinator
         async_add_entities(RdSensor(um, d) for d in um_sensors(um.data.model))
-    else:
+    elif isinstance(runtime, TcRuntime):
         tc = runtime.coordinator
         async_add_entities(RdSensor(tc, d) for d in tc_sensors())
+    else:
+        model = str(entry.data[CONF_MODEL])
+        rd = runtime.coordinator
+        async_add_entities(RdSensor(rd, d) for d in rdusb_sensors(runtime.family, model))
 
 
-class RdSensor[R: UmReading | TcReading](RdTechEntity[R], SensorEntity):
+def rdusb_sensors(family: Family, model: str) -> list[RdSensorDescription[RdUsbReading]]:
+    """Sensors for the values rd-usb relays, keyed like their direct-connection twins."""
+    if family is Family.TC66:
+        precision = (4, 5)
+    elif model == UmModel.UM25C.name:
+        precision = (3, 4)
+    else:
+        precision = (2, 3)
+    descriptions: list[RdSensorDescription[RdUsbReading]] = _electrical(*precision)
+    if family is Family.TC66:
+        charge_key, energy_key, name_key, group = "group_0_charge", "group_0_energy", "group", 0
+    else:
+        charge_key, energy_key, name_key, group = "record_charge", "record_energy", "record", None
+    descriptions += [
+        _charge(
+            charge_key,
+            f"{name_key}_charge",
+            lambda r: r.accumulated_charge_mah,
+            group,
+        ),
+        _energy(
+            energy_key,
+            f"{name_key}_energy",
+            lambda r: r.accumulated_energy_mwh,
+            group,
+        ),
+    ]
+    if family is Family.UM:
+        descriptions.append(
+            RdSensorDescription[RdUsbReading](
+                key="charging_mode",
+                translation_key="charging_mode",
+                device_class=SensorDeviceClass.ENUM,
+                options=[mode.value for mode in ChargingMode],
+                value_fn=lambda r: r.charging_mode.value if r.charging_mode else None,
+            )
+        )
+    return descriptions
+
+
+class RdSensor[R: Reading](RdTechEntity[R], SensorEntity):
     """A measured or accumulated value."""
 
     entity_description: RdSensorDescription[R]

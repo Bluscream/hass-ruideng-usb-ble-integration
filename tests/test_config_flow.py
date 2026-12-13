@@ -30,7 +30,7 @@ DISCOVERED = "custom_components.ruideng_usb_meter.config_flow.async_discovered_s
 async def _start(hass: HomeAssistant, step: str) -> str:
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert result["type"] is FlowResultType.MENU
-    assert result["menu_options"] == ["ble", "rfcomm", "serial"]
+    assert result["menu_options"] == ["ble", "rfcomm", "serial", "rdusb"]
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"next_step_id": step}
     )
@@ -59,7 +59,12 @@ async def test_serial_tc66_keyed_by_serial_number(hass: HomeAssistant, sim: Mete
     MockConfigEntry(
         domain=DOMAIN,
         unique_id="tc66_123456",
-        data={CONF_TRANSPORT: Transport.SERIAL, CONF_FAMILY: Family.TC66, CONF_PORT: "/dev/old"},
+        data={
+            CONF_TRANSPORT: Transport.SERIAL,
+            CONF_FAMILY: Family.TC66,
+            CONF_PORT: "/dev/old",
+            CONF_MODEL: "TC66",
+        },
     ).add_to_hass(hass)
     flow_id = await _start(hass, "serial")
     result = await hass.config_entries.flow.async_configure(
@@ -169,7 +174,11 @@ async def test_options_flow(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert result["step_id"] == "init"
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "settings"}
+    )
+    assert result["step_id"] == "settings"
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {CONF_SCAN_INTERVAL: 12}
     )

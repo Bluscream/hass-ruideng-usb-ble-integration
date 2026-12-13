@@ -16,7 +16,6 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlow,
 )
 from homeassistant.const import CONF_ADDRESS, CONF_PORT
 from homeassistant.core import callback
@@ -29,24 +28,28 @@ from homeassistant.helpers.selector import (
     SelectSelectorConfig,
     SelectSelectorMode,
 )
+from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 from serial.tools import list_ports
+from yarl import URL
 
 from .const import (
     CONF_CHANNEL,
     CONF_FAMILY,
     CONF_MODEL,
-    CONF_SCAN_INTERVAL,
+    CONF_RDUSB_URL,
     CONF_TRANSPORT,
     DEFAULT_CHANNEL,
-    DEFAULT_SCAN_INTERVAL,
     DOMAIN,
-    MAX_SCAN_INTERVAL,
-    MIN_SCAN_INTERVAL,
+    RDUSB_SERVICE_TYPE,
     Family,
     Transport,
 )
 from .coordinator import build_meter
+from .flow_helpers import family_of, normalize_rdusb_url, probe_rdusb, rdusb_unique_id
+from .options_flow import RdTechOptionsFlow
 from .protocol.errors import RdTechError
+from .protocol.rdusb import RdUsbServerInfo
 from .protocol.tc import TcReading
 from .protocol.um import UmReading
 
@@ -78,6 +81,7 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Start with nothing discovered."""
         self._discovery: BluetoothServiceInfoBleak | None = None
+        self._rdusb_url: URL | None = None
 
     @staticmethod
     @callback
@@ -98,7 +102,9 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:  # noqa: ARG002 - menu step.
         """Choose how the meter is connected."""
-        return self.async_show_menu(step_id="user", menu_options=["ble", "rfcomm", "serial"])
+        return self.async_show_menu(
+            step_id="user", menu_options=["ble", "rfcomm", "serial", "rdusb"]
+        )
 
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
@@ -274,30 +280,103 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured(updates={CONF_PORT: port})
         return self.async_create_entry(title=f"{data[CONF_MODEL]} {port}", data=data)
 
-
-class RdTechOptionsFlow(OptionsFlow):
-    """Change the poll interval."""
-
-    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Show or store the options."""
+    async def async_step_rdusb(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Read a meter through an rd-usb server reached by URL."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(
-                data={CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL])}
-            )
-        current = self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+            url = normalize_rdusb_url(str(user_input[CONF_RDUSB_URL]))
+            if url is None or url.host is None:
+                errors[CONF_RDUSB_URL] = "invalid_url"
+            else:
+                await self.async_set_unique_id(
+                    rdusb_unique_id(url.host, url.port), raise_on_progress=False
+                )
+                self._abort_if_unique_id_configured(updates={CONF_RDUSB_URL: str(url)})
+                self._async_abort_entries_match({CONF_RDUSB_URL: str(url)})
+                info = await probe_rdusb(self.hass, url)
+                if info is not None:
+                    return self._create_rdusb_entry(url, info)
+                errors["base"] = "cannot_connect_rdusb"
         return self.async_show_form(
-            step_id="init",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_SCAN_INTERVAL, default=current): NumberSelector(
-                        NumberSelectorConfig(
-                            min=MIN_SCAN_INTERVAL,
-                            max=MAX_SCAN_INTERVAL,
-                            step=1,
-                            unit_of_measurement="s",
-                            mode=NumberSelectorMode.BOX,
-                        )
-                    )
-                }
+            step_id="rdusb",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema({probatio.Required(CONF_RDUSB_URL): str}),
+                user_input or {CONF_RDUSB_URL: "http://"},
             ),
+            errors=errors,
         )
+
+    async def async_step_zeroconf(self, discovery_info: ZeroconfServiceInfo) -> ConfigFlowResult:
+        """Handle an rd-usb server advertising itself over mDNS."""
+        properties = discovery_info.properties
+        if discovery_info.type != RDUSB_SERVICE_TYPE and properties.get("service") != "rd-usb":
+            return self.async_abort(reason="not_supported")
+        if str(properties.get("ingress", "0")) == "1":
+            return self.async_abort(reason="ingress_not_supported")
+        url = URL.build(
+            scheme="http",
+            host=str(discovery_info.ip_address),
+            port=discovery_info.port,
+            path=_url_path(properties.get("path")),
+        )
+        name = discovery_info.hostname.rstrip(".")
+        return await self._async_discovered_rdusb(
+            url, rdusb_unique_id(name, discovery_info.port), name
+        )
+
+    async def async_step_hassio(self, discovery_info: HassioServiceInfo) -> ConfigFlowResult:
+        """Handle the rd-usb add-on announced by the Supervisor."""
+        config = discovery_info.config
+        host = str(config["host"])
+        port = int(config["port"])
+        url = URL.build(scheme="http", host=host, port=port, path=_url_path(config.get("path")))
+        return await self._async_discovered_rdusb(
+            url, rdusb_unique_id(host, port), discovery_info.name
+        )
+
+    async def _async_discovered_rdusb(
+        self, url: URL, unique_id: str, name: str
+    ) -> ConfigFlowResult:
+        await self.async_set_unique_id(unique_id)
+        self._abort_if_unique_id_configured(updates={CONF_RDUSB_URL: str(url)})
+        self._async_abort_entries_match({CONF_RDUSB_URL: str(url)})
+        self._rdusb_url = url
+        self.context["title_placeholders"] = {"name": name}
+        return await self.async_step_rdusb_confirm()
+
+    async def async_step_rdusb_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm a discovered rd-usb server and check that it answers."""
+        url = self._rdusb_url
+        if url is None:
+            return self.async_abort(reason="no_devices_found")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            info = await probe_rdusb(self.hass, url)
+            if info is not None:
+                return self._create_rdusb_entry(url, info)
+            errors["base"] = "cannot_connect_rdusb"
+        self._set_confirm_only()
+        return self.async_show_form(
+            step_id="rdusb_confirm",
+            description_placeholders={"url": str(url)},
+            errors=errors,
+        )
+
+    def _create_rdusb_entry(self, url: URL, info: RdUsbServerInfo) -> ConfigFlowResult:
+        return self.async_create_entry(
+            title=f"{info.model} via rd-usb ({url.host})",
+            data={
+                CONF_TRANSPORT: Transport.RDUSB,
+                CONF_FAMILY: family_of(info),
+                CONF_MODEL: info.model,
+                CONF_RDUSB_URL: str(url),
+            },
+        )
+
+
+def _url_path(path: object) -> str:
+    """Normalise an advertised URL prefix to ``/prefix/``."""
+    text = str(path or "").strip("/")
+    return f"/{text}/" if text else "/"

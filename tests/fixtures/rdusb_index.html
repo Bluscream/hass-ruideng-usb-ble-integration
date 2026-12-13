@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8" />
+
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+
+    <title>RD-USB v1.24.2-1-gd4ee89e</title>
+
+    <link href="/static/img/favicon.ico?v=1546372651" rel="shortcut icon" />
+    <link href="/static/css/themes/light.bootstrap.min.css?v=1641737734" rel="stylesheet" />
+    <link href="/static/css/themes/light.styles.css?v=1641737734" rel="stylesheet" />
+    <link href="/static/css/styles.css?v=1704966421" rel="stylesheet" />
+</head>
+<body>
+    <div class="navbar-placeholder"></div>
+    <nav class="navbar navbar-default navbar-fixed-top">
+        <div class="container">
+            <div class="top clearfix">
+                
+                    <div class="navbar-header">
+                        <a href="/" class="navbar-brand">RD-USB</a>
+                    </div>
+                
+                <div class="right">
+                    <ul class="nav navbar-nav">
+                        <li>
+                            <a href="" class="toggle toggle-navigation">
+                                <span class="glyphicon glyphicon-menu-hamburger"></span>
+                            </a>
+                        </li>
+                        <li>
+                            <a href="" class="toggle toggle-form">
+                                <span class="glyphicon glyphicon-cog"></span>
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+            <ul class="nav navbar-nav">
+                <li class="active">
+                    <a href="/" >Log</a>
+                </li>
+                <li>
+                    <a href="/data">Data</a>
+                </li>
+                <li>
+                    <a href="/graph">Graph</a>
+                </li>
+                <li>
+                    <a href="/setup">Setup</a>
+                </li>
+            </ul>
+            <form class="navbar-form navbar-right setup" id="connect">
+                <div class="form-group" id="status">Disconnected</div>
+                <div class="form-group">
+                    <!-- don't forget to update csv-import.html too if required -->
+                    <select class="form-control" name="version" >
+                        <option value="UM34C" selected>UM34C</option>
+                        <option value="UM25C">UM25C</option>
+                        <option value="UM24C">UM24C</option>
+                        <option value="TC66C">TC66C</option>
+                        <option value="TC66C-USB">TC66C USB</option>
+                        <option value="UM34C-Serial">UM34C Serial</option>
+                        <option value="UM25C-Serial">UM25C Serial</option>
+                        <option value="UM24C-Serial">UM24C Serial</option>
+                    </select>
+                </div>
+                
+                
+                <div class="form-group" data-serial style="display:none">
+                    <a href="/serial" class="setup-link">
+                        
+                            Setup
+                        
+                    </a>
+                    <input type="hidden" name="port" value="" />
+                </div>
+                <div class="form-group" data-rfcomm>
+                    <a href="/rfcomm" class="setup-link">
+                        
+                            Setup
+                        
+                    </a>
+                </div>
+                <div class="form-group" data-ble style="display:none">
+                    <a href="/ble" class="setup-link">
+                        
+                            Setup
+                        
+                    </a>
+                </div>
+                <div class="form-group">Session</div>
+                <div class="form-group">
+                    <input type="text" class="form-control" name="name"
+                           value="2026-12-13" />
+                </div>
+                <div class="form-group">Rate</div>
+                <div class="form-group">
+                    <select class="form-control" name="rate" >
+                        <option value="0.1">100ms</option>
+                        <option value="0.25">250ms</option>
+                        <option value="0.5">500ms</option>
+                        <option value="1" selected>1s</option>
+                        <option value="2">2s</option>
+                        <option value="3">3s</option>
+                        <option value="5">5s</option>
+                        <option value="10">10s</option>
+                        <option value="60">1m</option>
+                        <option value="600">10m</option>
+                    </select>
+                </div>
+                <button type="submit" class="btn btn-default">Connect</button>
+            </form>
+        </div>
+    </nav>
+
+    <div class="container content">
+        
+            
+        
+
+        
+    <div class="log" id="log">
+        <pre></pre>
+    </div>
+
+    </div>
+		
+	<script>
+        var ntdrt = ntdrt || {};
+        ntdrt.appPrefix = '/';
+        ntdrt.theme = 'light';
+    </script>
+        
+    <script src="/static/js/jquery.min.js?v=1680596608"></script>
+    <script src="/static/js/js-cookie.min.js?v=1721052833"></script>
+    <script src="/static/js/socket.io.min.js?v=1648556737"></script>
+
+    <script src="/static/amcharts5/index.js?v=1665747077"></script>
+    <script src="/static/amcharts5/xy.js?v=1665747100"></script>
+
+    <script src="/static/js/application.js?v=1728454959"></script>
+</body>
+</html>

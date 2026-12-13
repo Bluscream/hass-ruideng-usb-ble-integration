@@ -13,16 +13,20 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, CONF_PORT
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from yarl import URL
 
 from .const import (
     CONF_CHANNEL,
     CONF_FAMILY,
+    CONF_RDUSB_URL,
     CONF_SCAN_INTERVAL,
     CONF_TRANSPORT,
     DEFAULT_CHANNEL,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    RDUSB_MIN_STALE_AFTER,
     TC_BAUDRATE,
     UM_BAUDRATE,
     Family,
@@ -31,17 +35,20 @@ from .const import (
 from .protocol.errors import RdTechError
 from .protocol.links import RfcommLink, SerialLink, StreamLink
 from .protocol.meters import Meter, TcBleMeter, TcMeter, TcSerialMeter, UmMeter
+from .protocol.rdusb import RdUsbClient, RdUsbReading
 from .protocol.tc import TcReading
 from .protocol.um import UmReading
 
 _LOGGER = logging.getLogger(__name__)
 
+type Reading = UmReading | TcReading | RdUsbReading
 
-class _Readable[R: UmReading | TcReading](Protocol):
+
+class _Readable[R: Reading](Protocol):
     async def read(self) -> R: ...
 
 
-class RdTechCoordinator[R: UmReading | TcReading](DataUpdateCoordinator[R]):
+class RdTechCoordinator[R: Reading](DataUpdateCoordinator[R]):
     """Polls one meter; a failed poll marks every entity unavailable until the next success."""
 
     config_entry: ConfigEntry
@@ -53,9 +60,7 @@ class RdTechCoordinator[R: UmReading | TcReading](DataUpdateCoordinator[R]):
             _LOGGER,
             config_entry=entry,
             name=entry.title,
-            update_interval=timedelta(
-                seconds=entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-            ),
+            update_interval=timedelta(seconds=scan_interval(entry)),
         )
         self._meter: _Readable[R] = meter
 
@@ -84,25 +89,74 @@ class RdTechCoordinator[R: UmReading | TcReading](DataUpdateCoordinator[R]):
 
 @dataclass(slots=True)
 class UmRuntime:
-    """Runtime data of a UM-series entry."""
+    """Runtime data of a UM-series entry connected directly."""
 
     meter: UmMeter
     coordinator: RdTechCoordinator[UmReading]
 
+    async def async_close(self) -> None:
+        """Disconnect from the meter."""
+        await self.meter.close()
+
 
 @dataclass(slots=True)
 class TcRuntime:
-    """Runtime data of a TC66 entry."""
+    """Runtime data of a TC66 entry connected directly."""
 
     meter: TcMeter
     coordinator: RdTechCoordinator[TcReading]
 
+    async def async_close(self) -> None:
+        """Disconnect from the meter."""
+        await self.meter.close()
 
-type RdTechConfigEntry = ConfigEntry[UmRuntime | TcRuntime]
+
+@dataclass(slots=True)
+class RdUsbRuntime:
+    """Runtime data of an entry that reads its meter through an rd-usb server."""
+
+    client: RdUsbClient
+    coordinator: RdTechCoordinator[RdUsbReading]
+    family: Family
+
+    async def async_close(self) -> None:
+        """Close the Socket.IO connection; rd-usb keeps measuring on its own."""
+        await self.client.stop()
+
+
+type RdTechConfigEntry = ConfigEntry[UmRuntime | TcRuntime | RdUsbRuntime]
+
+
+def scan_interval(entry: ConfigEntry) -> int:
+    """Return the configured poll interval in seconds."""
+    return int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+
+
+def build_rdusb_client(
+    hass: HomeAssistant, url: str, stale_after: float = RDUSB_MIN_STALE_AFTER
+) -> RdUsbClient:
+    """Create an rd-usb client sharing Home Assistant's HTTP session."""
+    return RdUsbClient(URL(url), async_get_clientsession(hass), stale_after=stale_after)
+
+
+def build_rdusb_runtime(hass: HomeAssistant, entry: ConfigEntry) -> RdUsbRuntime:
+    """Create the client and a coordinator that refreshes on every pushed update."""
+    stale_after = max(RDUSB_MIN_STALE_AFTER, 5.0 * scan_interval(entry))
+    client = build_rdusb_client(hass, str(entry.data[CONF_RDUSB_URL]), stale_after)
+    coordinator = RdTechCoordinator(hass, entry, client)
+
+    def pushed() -> None:
+        # The poll only checks freshness, so refreshing on every push costs no I/O.
+        entry.async_create_background_task(
+            hass, coordinator.async_refresh(), f"{DOMAIN} rd-usb refresh"
+        )
+
+    client.listener = pushed
+    return RdUsbRuntime(client, coordinator, Family(str(entry.data[CONF_FAMILY])))
 
 
 def build_meter(hass: HomeAssistant, data: Mapping[str, object]) -> Meter:
-    """Create the meter client described by config entry data."""
+    """Create the direct meter client described by config entry data."""
     transport = Transport(str(data[CONF_TRANSPORT]))
     family = Family(str(data[CONF_FAMILY]))
     if transport is Transport.BLE:
@@ -115,7 +169,10 @@ def build_meter(hass: HomeAssistant, data: Mapping[str, object]) -> Meter:
     if transport is Transport.RFCOMM:
         channel = data.get(CONF_CHANNEL, DEFAULT_CHANNEL)
         link = RfcommLink(str(data[CONF_ADDRESS]), int(str(channel)))
-    else:
+    elif transport is Transport.SERIAL:
         baudrate = UM_BAUDRATE if family is Family.UM else TC_BAUDRATE
         link = SerialLink(str(data[CONF_PORT]), baudrate)
+    else:
+        msg = f"{transport} is not a direct transport"
+        raise ValueError(msg)
     return UmMeter(link) if family is Family.UM else TcSerialMeter(link)

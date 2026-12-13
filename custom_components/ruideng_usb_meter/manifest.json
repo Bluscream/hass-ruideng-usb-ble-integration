@@ -19,6 +19,15 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/Bluscream/hass-ruideng-usb-ble-integration/issues",
   "loggers": ["custom_components.ruideng_usb_meter.protocol"],
-  "requirements": ["pyserial==3.5"],
-  "version": "0.1.0"
+  "requirements": ["pyserial==3.5", "python-socketio==5.19.0"],
+  "version": "0.2.0",
+  "zeroconf": [
+    "_rd-usb._tcp.local.",
+    {
+      "type": "_http._tcp.local.",
+      "properties": {
+        "service": "rd-usb"
+      }
+    }
+  ]
 }

@@ -8,13 +8,16 @@
         "menu_options": {
           "ble": "TC66C over Bluetooth Low Energy",
           "rfcomm": "UM24C / UM25C / UM34C over Bluetooth classic",
-          "serial": "Serial port (TC66/TC66C USB, or a UM meter's serial port)"
+          "serial": "Serial port (TC66/TC66C USB, or a UM meter's serial port)",
+          "rdusb": "Through an rd-usb server (add-on or standalone)"
         }
       },
       "ble": {
         "title": "TC66C over Bluetooth Low Energy",
         "description": "Pick a meter seen by a Bluetooth adapter or ESPHome Bluetooth proxy.",
-        "data": { "address": "Meter" }
+        "data": {
+          "address": "Meter"
+        }
       },
       "bluetooth_confirm": {
         "description": "Set up {name}? Home Assistant reads it once to check the connection."
@@ -38,24 +41,64 @@
           "port": "Port",
           "family": "Meter type"
         }
+      },
+      "rdusb": {
+        "title": "rd-usb server",
+        "description": "Home Assistant reads the meter that rd-usb is configured for. Use this when a direct connection is not possible, for example because the meter is out of range of Home Assistant's Bluetooth adapters or the host cannot use Bluetooth classic.",
+        "data": {
+          "rdusb_url": "rd-usb URL"
+        },
+        "data_description": {
+          "rdusb_url": "For example http://192.168.1.10:5000/ or, behind a reverse proxy, http://host/rd-usb/."
+        }
+      },
+      "rdusb_confirm": {
+        "description": "Read the meter through the rd-usb server at {url}?"
       }
     },
     "error": {
       "cannot_connect": "The meter did not answer. Check that it is powered, in range and not connected to another app.",
       "invalid_address": "Enter a Bluetooth address of six hexadecimal pairs separated by colons.",
-      "no_devices_found": "The selected meter is no longer visible."
+      "no_devices_found": "The selected meter is no longer visible.",
+      "invalid_url": "Enter an http:// or https:// address.",
+      "cannot_connect_rdusb": "No rd-usb server answered at this address."
     },
     "abort": {
       "already_configured": "This meter is already configured.",
       "no_devices_found": "No TC66C is visible to any Bluetooth adapter or proxy.",
-      "not_supported": "This Bluetooth device is not a supported meter."
+      "not_supported": "This Bluetooth device is not a supported meter.",
+      "ingress_not_supported": "This rd-usb server is only reachable through Home Assistant ingress. Expose its port to the network so the integration can connect."
     }
   },
   "options": {
     "step": {
       "init": {
-        "data": { "scan_interval": "Poll interval" }
+        "menu_options": {
+          "settings": "Poll interval",
+          "use_rdusb": "Read through an rd-usb server instead",
+          "use_direct": "Switch back to the direct connection"
+        }
+      },
+      "settings": {
+        "data": {
+          "scan_interval": "Poll interval"
+        }
+      },
+      "use_rdusb": {
+        "title": "Read through rd-usb",
+        "description": "Entities keep their IDs and history. Values rd-usb does not relay become unavailable until you switch back.",
+        "data": {
+          "rdusb_url": "rd-usb URL"
+        }
+      },
+      "use_direct": {
+        "description": "Connect to the meter directly again, with the settings it used before?"
       }
+    },
+    "error": {
+      "invalid_url": "Enter an http:// or https:// address.",
+      "cannot_connect_rdusb": "No rd-usb server answered at this address.",
+      "rdusb_wrong_meter": "This rd-usb server is configured for a different type of meter."
     }
   },
   "selector": {
@@ -68,19 +111,37 @@
   },
   "entity": {
     "binary_sensor": {
-      "recording": { "name": "Recording" }
+      "recording": {
+        "name": "Recording"
+      }
     },
     "button": {
-      "next_screen": { "name": "Next screen" },
-      "previous_screen": { "name": "Previous screen" },
-      "rotate_screen": { "name": "Rotate screen" },
-      "clear_group": { "name": "Clear data group" },
-      "next_group": { "name": "Next data group" }
+      "next_screen": {
+        "name": "Next screen"
+      },
+      "previous_screen": {
+        "name": "Previous screen"
+      },
+      "rotate_screen": {
+        "name": "Rotate screen"
+      },
+      "clear_group": {
+        "name": "Clear data group"
+      },
+      "next_group": {
+        "name": "Next data group"
+      }
     },
     "number": {
-      "brightness": { "name": "Screen brightness" },
-      "screen_timeout": { "name": "Screen timeout" },
-      "record_threshold": { "name": "Recording threshold" }
+      "brightness": {
+        "name": "Screen brightness"
+      },
+      "screen_timeout": {
+        "name": "Screen timeout"
+      },
+      "record_threshold": {
+        "name": "Recording threshold"
+      }
     },
     "select": {
       "data_group": {
@@ -100,10 +161,18 @@
       }
     },
     "sensor": {
-      "resistance": { "name": "Load resistance" },
-      "data_plus": { "name": "D+ voltage" },
-      "data_minus": { "name": "D- voltage" },
-      "temperature_f": { "name": "Temperature (°F)" },
+      "resistance": {
+        "name": "Load resistance"
+      },
+      "data_plus": {
+        "name": "D+ voltage"
+      },
+      "data_minus": {
+        "name": "D- voltage"
+      },
+      "temperature_f": {
+        "name": "Temperature (°F)"
+      },
       "charging_mode": {
         "name": "Charging mode",
         "state": {
@@ -118,19 +187,49 @@
           "samsung": "Samsung"
         }
       },
-      "group_charge": { "name": "Group {group} charge" },
-      "group_energy": { "name": "Group {group} energy" },
-      "selected_group_charge": { "name": "Selected group charge" },
-      "selected_group_energy": { "name": "Selected group energy" },
-      "selected_group": { "name": "Selected data group" },
-      "record_charge": { "name": "Recorded charge" },
-      "record_energy": { "name": "Recorded energy" },
-      "record_time": { "name": "Recording time" },
-      "screen": { "name": "Screen" }
+      "group_charge": {
+        "name": "Group {group} charge"
+      },
+      "group_energy": {
+        "name": "Group {group} energy"
+      },
+      "selected_group_charge": {
+        "name": "Selected group charge"
+      },
+      "selected_group_energy": {
+        "name": "Selected group energy"
+      },
+      "selected_group": {
+        "name": "Selected data group"
+      },
+      "record_charge": {
+        "name": "Recorded charge"
+      },
+      "record_energy": {
+        "name": "Recorded energy"
+      },
+      "record_time": {
+        "name": "Recording time"
+      },
+      "screen": {
+        "name": "Screen"
+      }
+    },
+    "switch": {
+      "rdusb_connected": {
+        "name": "Connected via rd-usb"
+      }
     }
   },
   "exceptions": {
-    "poll_failed": { "message": "Reading the meter failed: {error}" },
-    "command_failed": { "message": "Sending the command to the meter failed: {error}" }
+    "poll_failed": {
+      "message": "Reading the meter failed: {error}"
+    },
+    "command_failed": {
+      "message": "Sending the command to the meter failed: {error}"
+    },
+    "rdusb_unreachable": {
+      "message": "The rd-usb server is unreachable: {error}"
+    }
   }
 }

@@ -1,0 +1,445 @@
+"""rd-usb transport: flows, discovery, pushed updates, the connect switch and transport switching."""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from dataclasses import dataclass
+from ipaddress import ip_address
+from unittest.mock import patch
+
+import pytest
+from homeassistant.config_entries import (
+    SOURCE_HASSIO,
+    SOURCE_USER,
+    SOURCE_ZEROCONF,
+    ConfigEntryState,
+)
+from homeassistant.const import CONF_PORT, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from yarl import URL
+
+from custom_components.ruideng_usb_meter.const import (
+    CONF_DIRECT_TRANSPORT,
+    CONF_FAMILY,
+    CONF_MODEL,
+    CONF_RDUSB_URL,
+    CONF_TRANSPORT,
+    DOMAIN,
+    Family,
+    Transport,
+)
+from custom_components.ruideng_usb_meter.protocol.errors import TransportError
+from custom_components.ruideng_usb_meter.protocol.rdusb import RdUsbClient, RdUsbStatus
+
+from .conftest import MeterSim
+from .rdusb_fakes import SocketFactory, index_html, update_payload
+
+BASE = "http://nas:5010/"
+
+
+@dataclass
+class RdUsbSim:
+    """A simulated rd-usb server: its start page and its Socket.IO connections."""
+
+    sockets: SocketFactory
+    http: AiohttpClientMocker
+
+    def serve(self, version: str = "UM34C", status: str = "Connected", url: str = BASE) -> None:
+        self.http.clear_requests()
+        self.http.get(url, text=index_html(version=version, status=status))
+
+
+@pytest.fixture
+def rdusb(aioclient_mock: AiohttpClientMocker) -> Generator[RdUsbSim]:
+    factory = SocketFactory()
+    with patch("custom_components.ruideng_usb_meter.protocol.rdusb.socketio.AsyncClient", factory):
+        simulator = RdUsbSim(factory, aioclient_mock)
+        simulator.serve()
+        yield simulator
+
+
+def _rdusb_entry(model: str = "UM34C", family: Family = Family.UM) -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="rdusb_nas:5010",
+        title="Meter",
+        data={
+            CONF_TRANSPORT: Transport.RDUSB,
+            CONF_FAMILY: family,
+            CONF_MODEL: model,
+            CONF_RDUSB_URL: BASE,
+        },
+    )
+
+
+async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _entity_id(hass: HomeAssistant, platform: str, entry: MockConfigEntry, key: str) -> str:
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{entry.unique_id}_{key}")
+    assert entity_id is not None, f"{platform} {key} missing"
+    return entity_id
+
+
+def _state(hass: HomeAssistant, entity_id: str) -> str:
+    state = hass.states.get(entity_id)
+    assert state is not None
+    return state.state
+
+
+# Config flow
+
+
+@pytest.mark.usefixtures("rdusb")
+async def test_manual_url(hass: HomeAssistant) -> None:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "rdusb"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_RDUSB_URL: "nas:5010"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "UM34C via rd-usb (nas)"
+    assert result["data"] == {
+        CONF_TRANSPORT: Transport.RDUSB,
+        CONF_FAMILY: Family.UM,
+        CONF_MODEL: "UM34C",
+        CONF_RDUSB_URL: BASE,
+    }
+    assert result["result"].unique_id == "rdusb_nas:5010"
+
+
+async def test_manual_url_errors(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "rdusb"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_RDUSB_URL: "ftp://nas"}
+    )
+    assert result["errors"] == {CONF_RDUSB_URL: "invalid_url"}
+    rdusb.http.clear_requests()
+    rdusb.http.get(BASE, text="<html>not rd-usb</html>")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_RDUSB_URL: BASE}
+    )
+    assert result["errors"] == {"base": "cannot_connect_rdusb"}
+
+
+def _zeroconf(
+    properties: dict[str, str], service_type: str = "_rd-usb._tcp.local."
+) -> ZeroconfServiceInfo:
+    return ZeroconfServiceInfo(
+        ip_address=ip_address("192.0.2.11"),
+        ip_addresses=[ip_address("192.0.2.11")],
+        port=5010,
+        hostname="nas.local.",
+        type=service_type,
+        name=f"rd-usb.{service_type}",
+        properties=properties,
+    )
+
+
+async def test_zeroconf_discovery(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    rdusb.serve(version="TC66C", url="http://192.0.2.11:5010/meters/")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_ZEROCONF},
+        data=_zeroconf({"version": "2.0", "path": "/meters", "ingress": "0"}),
+    )
+    assert result["step_id"] == "rdusb_confirm"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "rdusb_nas.local:5010"
+    assert result["data"][CONF_RDUSB_URL] == "http://192.0.2.11:5010/meters/"
+    assert result["data"][CONF_FAMILY] == Family.TC66
+
+
+async def test_zeroconf_updates_known_server(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id="rdusb_nas.local:5010", data={CONF_RDUSB_URL: "http://old/"}
+    )
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf({})
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_RDUSB_URL] == "http://192.0.2.11:5010/"
+
+
+async def test_zeroconf_skips_server_used_by_switched_entry(hass: HomeAssistant) -> None:
+    MockConfigEntry(
+        domain=DOMAIN, unique_id="um34c_meter", data={CONF_RDUSB_URL: "http://192.0.2.11:5010/"}
+    ).add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf({})
+    )
+    assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    ("properties", "service_type", "reason"),
+    [
+        ({"ingress": "1"}, "_rd-usb._tcp.local.", "ingress_not_supported"),
+        ({}, "_http._tcp.local.", "not_supported"),
+    ],
+)
+async def test_zeroconf_rejects(
+    hass: HomeAssistant, properties: dict[str, str], service_type: str, reason: str
+) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf(properties, service_type)
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+
+
+async def test_zeroconf_generic_http_with_txt(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    rdusb.serve(url="http://192.0.2.11:5010/")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_ZEROCONF},
+        data=_zeroconf({"service": "rd-usb"}, "_http._tcp.local."),
+    )
+    assert result["step_id"] == "rdusb_confirm"
+
+
+async def test_hassio_discovery(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    rdusb.serve(url="http://a0d7b954-rd-usb:5000/")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_HASSIO},
+        data=HassioServiceInfo(
+            config={"host": "a0d7b954-rd-usb", "port": 5000},
+            name="RuiDeng USB meter (rd-usb)",
+            slug="a0d7b954_rd-usb",
+            uuid="0123456789abcdef",
+        ),
+    )
+    assert result["step_id"] == "rdusb_confirm"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "rdusb_a0d7b954-rd-usb:5000"
+    assert result["data"][CONF_RDUSB_URL] == "http://a0d7b954-rd-usb:5000/"
+
+
+async def test_discovered_server_gone_before_confirm(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    rdusb.http.clear_requests()
+    rdusb.http.get("http://192.0.2.11:5010/", status=502)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=_zeroconf({})
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["errors"] == {"base": "cannot_connect_rdusb"}
+
+
+# Runtime
+
+
+RDUSB_UM_SENSORS = {
+    "voltage",
+    "current",
+    "power",
+    "resistance",
+    "temperature",
+    "data_plus",
+    "data_minus",
+    "record_charge",
+    "record_energy",
+    "charging_mode",
+}
+
+
+async def test_pushed_updates(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    entry = _rdusb_entry()
+    await _setup(hass, entry)
+    assert entry.state is ConfigEntryState.LOADED
+    socket = rdusb.sockets.last
+    assert socket.connects == [("http://nas:5010", "socket.io")]
+    keys = {
+        e.unique_id.removeprefix("rdusb_nas:5010_")
+        for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    }
+    assert keys == RDUSB_UM_SENSORS | {"rdusb_connected"}
+
+    voltage = _entity_id(hass, "sensor", entry, "voltage")
+    switch = _entity_id(hass, "switch", entry, "rdusb_connected")
+    # Connected, but nothing measured yet.
+    assert _state(hass, voltage) == STATE_UNAVAILABLE
+    assert _state(hass, switch) == STATE_ON
+
+    await socket.fire("update", update_payload(voltage=5.07))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert float(_state(hass, voltage)) == pytest.approx(5.07)
+    assert _state(hass, _entity_id(hass, "sensor", entry, "charging_mode")) == "qc2"
+    assert _state(hass, _entity_id(hass, "sensor", entry, "record_energy")) == "760.0"
+
+    await socket.fire("disconnected")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _state(hass, voltage) == STATE_UNAVAILABLE
+    assert _state(hass, switch) == STATE_OFF
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert not socket.connected
+
+
+async def test_switch_starts_and_stops_rdusb(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    rdusb.serve(status="Disconnected")
+    entry = _rdusb_entry()
+    await _setup(hass, entry)
+    switch = _entity_id(hass, "switch", entry, "rdusb_connected")
+    assert _state(hass, switch) == STATE_OFF
+    socket = rdusb.sockets.last
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
+    assert socket.emitted == [("open", {"version": "UM34C", "name": "Home Assistant", "rate": 1.0})]
+    await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+    assert socket.emitted[-1] == ("close", None)
+
+
+async def test_tc66_via_rdusb_uses_group_0_keys(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    rdusb.serve(version="TC66C")
+    entry = _rdusb_entry("TC66C", Family.TC66)
+    await _setup(hass, entry)
+    await rdusb.sockets.last.fire("update", update_payload())
+    await hass.async_block_till_done(wait_background_tasks=True)
+    charge = _entity_id(hass, "sensor", entry, "group_0_charge")
+    assert _state(hass, charge) == "150.0"
+    state = hass.states.get(charge)
+    assert state is not None
+    assert state.attributes["friendly_name"] == "Meter Group 0 charge"
+
+
+async def test_unreachable_server_retries(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    rdusb.http.clear_requests()
+    rdusb.http.get(BASE, status=503)
+    entry = _rdusb_entry()
+    await _setup(hass, entry)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_socket_failure_retries(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    rdusb.sockets.fail_connect = True
+    entry = _rdusb_entry()
+    await _setup(hass, entry)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_client_rejects_stale_and_idle_data(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    client = RdUsbClient(URL(BASE), async_get_clientsession(hass), stale_after=30)
+    with pytest.raises(TransportError, match="Not connected"):
+        await client.read()
+    await client.start()
+    with pytest.raises(TransportError, match="no measurement"):
+        await client.read()
+    await rdusb.sockets.last.fire("update", update_payload())
+    assert (await client.read()).voltage == pytest.approx(5.12)
+    client._received -= 31
+    with pytest.raises(TransportError, match="no measurement in the last 30 s"):
+        await client.read()
+    await rdusb.sockets.last.fire("disconnecting")
+    assert client.status is RdUsbStatus.DISCONNECTING
+    with pytest.raises(TransportError, match="disconnecting"):
+        await client.read()
+    await rdusb.sockets.last.fire("update", "{broken")
+    assert client.status is RdUsbStatus.DISCONNECTING
+
+
+# Switching an existing entry between transports
+
+
+@pytest.mark.usefixtures("sim")
+async def test_switch_direct_entry_to_rdusb_and_back(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="serial_/dev/ttyUSB0",
+        title="Meter",
+        data={
+            CONF_TRANSPORT: Transport.SERIAL,
+            CONF_FAMILY: Family.UM,
+            CONF_PORT: "/dev/ttyUSB0",
+            CONF_MODEL: "UM25C",
+        },
+    )
+    await _setup(hass, entry)
+    voltage = _entity_id(hass, "sensor", entry, "voltage")
+    group = _entity_id(hass, "sensor", entry, "group_5_energy")
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["menu_options"] == ["settings", "use_rdusb"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "use_rdusb"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_RDUSB_URL: BASE}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.data[CONF_TRANSPORT] == Transport.RDUSB
+    assert entry.data[CONF_DIRECT_TRANSPORT] == Transport.SERIAL
+    assert entry.state is ConfigEntryState.LOADED
+
+    await rdusb.sockets.last.fire("update", update_payload(voltage=5.2))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    # Same entity, now fed by rd-usb; values rd-usb lacks keep their entity but are unavailable.
+    assert _entity_id(hass, "sensor", entry, "voltage") == voltage
+    assert float(_state(hass, voltage)) == pytest.approx(5.2)
+    assert _state(hass, group) == STATE_UNAVAILABLE
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["menu_options"] == ["settings", "use_direct"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "use_direct"}
+    )
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.data[CONF_TRANSPORT] == Transport.SERIAL
+    assert CONF_DIRECT_TRANSPORT not in entry.data
+    assert float(_state(hass, voltage)) == pytest.approx(5.123)
+    assert _state(hass, group) == "500"
+
+
+async def test_switch_rejects_wrong_meter_type(
+    hass: HomeAssistant, sim: MeterSim, rdusb: RdUsbSim
+) -> None:
+    rdusb.serve(version="TC66C")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="serial_/dev/ttyUSB0",
+        data={
+            CONF_TRANSPORT: Transport.SERIAL,
+            CONF_FAMILY: Family.UM,
+            CONF_PORT: "/dev/ttyUSB0",
+            CONF_MODEL: "UM25C",
+        },
+    )
+    await _setup(hass, entry)
+    assert sim.links
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "use_rdusb"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_RDUSB_URL: BASE}
+    )
+    assert result["errors"] == {"base": "rdusb_wrong_meter"}
+    assert entry.data[CONF_TRANSPORT] == Transport.SERIAL
+
+
+@pytest.mark.usefixtures("rdusb")
+async def test_entry_created_via_rdusb_has_no_direct_option(hass: HomeAssistant) -> None:
+    entry = _rdusb_entry()
+    await _setup(hass, entry)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["menu_options"] == ["settings"]

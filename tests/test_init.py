@@ -31,7 +31,12 @@ async def _setup(hass: HomeAssistant, family: Family, unique_id: str) -> MockCon
         domain=DOMAIN,
         unique_id=unique_id,
         title="Meter",
-        data={CONF_TRANSPORT: Transport.SERIAL, CONF_FAMILY: family, CONF_PORT: "/dev/ttyUSB0"},
+        data={
+            CONF_TRANSPORT: Transport.SERIAL,
+            CONF_FAMILY: family,
+            CONF_PORT: "/dev/ttyUSB0",
+            CONF_MODEL: "UM25C" if family is Family.UM else "TC66",
+        },
     )
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)

@@ -8,13 +8,16 @@
         "menu_options": {
           "ble": "TC66C über Bluetooth Low Energy",
           "rfcomm": "UM24C / UM25C / UM34C über Bluetooth Classic",
-          "serial": "Serielle Schnittstelle (TC66/TC66C per USB oder serieller Port eines UM-Geräts)"
+          "serial": "Serielle Schnittstelle (TC66/TC66C per USB oder serieller Port eines UM-Geräts)",
+          "rdusb": "Über einen rd-usb-Server (Add-on oder eigenständig)"
         }
       },
       "ble": {
         "title": "TC66C über Bluetooth Low Energy",
         "description": "Wähle ein Messgerät, das ein Bluetooth-Adapter oder ESPHome-Bluetooth-Proxy sieht.",
-        "data": { "address": "Messgerät" }
+        "data": {
+          "address": "Messgerät"
+        }
       },
       "bluetooth_confirm": {
         "description": "{name} einrichten? Home Assistant liest es einmal aus, um die Verbindung zu prüfen."
@@ -38,24 +41,64 @@
           "port": "Port",
           "family": "Gerätetyp"
         }
+      },
+      "rdusb": {
+        "title": "rd-usb-Server",
+        "description": "Home Assistant liest das Messgerät, für das rd-usb eingerichtet ist. Nutze das, wenn keine direkte Verbindung möglich ist, etwa weil das Messgerät außer Reichweite der Bluetooth-Adapter von Home Assistant ist oder der Host kein Bluetooth Classic kann.",
+        "data": {
+          "rdusb_url": "rd-usb-URL"
+        },
+        "data_description": {
+          "rdusb_url": "Zum Beispiel http://192.168.1.10:5000/ oder hinter einem Reverse-Proxy http://host/rd-usb/."
+        }
+      },
+      "rdusb_confirm": {
+        "description": "Das Messgerät über den rd-usb-Server unter {url} auslesen?"
       }
     },
     "error": {
       "cannot_connect": "Das Messgerät antwortet nicht. Prüfe, ob es Strom hat, in Reichweite ist und nicht mit einer anderen App verbunden ist.",
       "invalid_address": "Gib eine Bluetooth-Adresse aus sechs durch Doppelpunkte getrennten Hexadezimal-Paaren ein.",
-      "no_devices_found": "Das gewählte Messgerät ist nicht mehr sichtbar."
+      "no_devices_found": "Das gewählte Messgerät ist nicht mehr sichtbar.",
+      "invalid_url": "Gib eine http://- oder https://-Adresse ein.",
+      "cannot_connect_rdusb": "Unter dieser Adresse antwortet kein rd-usb-Server."
     },
     "abort": {
       "already_configured": "Dieses Messgerät ist bereits eingerichtet.",
       "no_devices_found": "Kein Bluetooth-Adapter oder Proxy sieht ein TC66C.",
-      "not_supported": "Dieses Bluetooth-Gerät ist kein unterstütztes Messgerät."
+      "not_supported": "Dieses Bluetooth-Gerät ist kein unterstütztes Messgerät.",
+      "ingress_not_supported": "Dieser rd-usb-Server ist nur über Home-Assistant-Ingress erreichbar. Gib seinen Port im Netzwerk frei, damit sich die Integration verbinden kann."
     }
   },
   "options": {
     "step": {
       "init": {
-        "data": { "scan_interval": "Abfrageintervall" }
+        "menu_options": {
+          "settings": "Abfrageintervall",
+          "use_rdusb": "Stattdessen über einen rd-usb-Server auslesen",
+          "use_direct": "Zurück zur direkten Verbindung"
+        }
+      },
+      "settings": {
+        "data": {
+          "scan_interval": "Abfrageintervall"
+        }
+      },
+      "use_rdusb": {
+        "title": "Über rd-usb auslesen",
+        "description": "Entitäten behalten ihre IDs und ihren Verlauf. Werte, die rd-usb nicht weitergibt, sind bis zum Zurückwechseln nicht verfügbar.",
+        "data": {
+          "rdusb_url": "rd-usb-URL"
+        }
+      },
+      "use_direct": {
+        "description": "Wieder direkt mit dem Messgerät verbinden, mit den vorherigen Einstellungen?"
       }
+    },
+    "error": {
+      "invalid_url": "Gib eine http://- oder https://-Adresse ein.",
+      "cannot_connect_rdusb": "Unter dieser Adresse antwortet kein rd-usb-Server.",
+      "rdusb_wrong_meter": "Dieser rd-usb-Server ist für einen anderen Messgerätetyp eingerichtet."
     }
   },
   "selector": {
@@ -68,19 +111,37 @@
   },
   "entity": {
     "binary_sensor": {
-      "recording": { "name": "Aufzeichnung" }
+      "recording": {
+        "name": "Aufzeichnung"
+      }
     },
     "button": {
-      "next_screen": { "name": "Nächste Anzeige" },
-      "previous_screen": { "name": "Vorherige Anzeige" },
-      "rotate_screen": { "name": "Anzeige drehen" },
-      "clear_group": { "name": "Datengruppe löschen" },
-      "next_group": { "name": "Nächste Datengruppe" }
+      "next_screen": {
+        "name": "Nächste Anzeige"
+      },
+      "previous_screen": {
+        "name": "Vorherige Anzeige"
+      },
+      "rotate_screen": {
+        "name": "Anzeige drehen"
+      },
+      "clear_group": {
+        "name": "Datengruppe löschen"
+      },
+      "next_group": {
+        "name": "Nächste Datengruppe"
+      }
     },
     "number": {
-      "brightness": { "name": "Bildschirmhelligkeit" },
-      "screen_timeout": { "name": "Bildschirm-Zeitlimit" },
-      "record_threshold": { "name": "Aufzeichnungsschwelle" }
+      "brightness": {
+        "name": "Bildschirmhelligkeit"
+      },
+      "screen_timeout": {
+        "name": "Bildschirm-Zeitlimit"
+      },
+      "record_threshold": {
+        "name": "Aufzeichnungsschwelle"
+      }
     },
     "select": {
       "data_group": {
@@ -100,10 +161,18 @@
       }
     },
     "sensor": {
-      "resistance": { "name": "Lastwiderstand" },
-      "data_plus": { "name": "D+-Spannung" },
-      "data_minus": { "name": "D−-Spannung" },
-      "temperature_f": { "name": "Temperatur (°F)" },
+      "resistance": {
+        "name": "Lastwiderstand"
+      },
+      "data_plus": {
+        "name": "D+-Spannung"
+      },
+      "data_minus": {
+        "name": "D−-Spannung"
+      },
+      "temperature_f": {
+        "name": "Temperatur (°F)"
+      },
       "charging_mode": {
         "name": "Lademodus",
         "state": {
@@ -118,19 +187,49 @@
           "samsung": "Samsung"
         }
       },
-      "group_charge": { "name": "Gruppe {group} Ladung" },
-      "group_energy": { "name": "Gruppe {group} Energie" },
-      "selected_group_charge": { "name": "Ladung der gewählten Gruppe" },
-      "selected_group_energy": { "name": "Energie der gewählten Gruppe" },
-      "selected_group": { "name": "Gewählte Datengruppe" },
-      "record_charge": { "name": "Aufgezeichnete Ladung" },
-      "record_energy": { "name": "Aufgezeichnete Energie" },
-      "record_time": { "name": "Aufzeichnungsdauer" },
-      "screen": { "name": "Anzeige" }
+      "group_charge": {
+        "name": "Gruppe {group} Ladung"
+      },
+      "group_energy": {
+        "name": "Gruppe {group} Energie"
+      },
+      "selected_group_charge": {
+        "name": "Ladung der gewählten Gruppe"
+      },
+      "selected_group_energy": {
+        "name": "Energie der gewählten Gruppe"
+      },
+      "selected_group": {
+        "name": "Gewählte Datengruppe"
+      },
+      "record_charge": {
+        "name": "Aufgezeichnete Ladung"
+      },
+      "record_energy": {
+        "name": "Aufgezeichnete Energie"
+      },
+      "record_time": {
+        "name": "Aufzeichnungsdauer"
+      },
+      "screen": {
+        "name": "Anzeige"
+      }
+    },
+    "switch": {
+      "rdusb_connected": {
+        "name": "Über rd-usb verbunden"
+      }
     }
   },
   "exceptions": {
-    "poll_failed": { "message": "Das Auslesen des Messgeräts ist fehlgeschlagen: {error}" },
-    "command_failed": { "message": "Der Befehl an das Messgerät ist fehlgeschlagen: {error}" }
+    "poll_failed": {
+      "message": "Das Auslesen des Messgeräts ist fehlgeschlagen: {error}"
+    },
+    "command_failed": {
+      "message": "Der Befehl an das Messgerät ist fehlgeschlagen: {error}"
+    },
+    "rdusb_unreachable": {
+      "message": "Der rd-usb-Server ist nicht erreichbar: {error}"
+    }
   }
 }

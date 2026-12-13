@@ -1,0 +1,115 @@
+"""rd-usb page and payload parsing, against a recorded start page and rd-usb's update format."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from yarl import URL
+
+from custom_components.ruideng_usb_meter.protocol.errors import FrameError
+from custom_components.ruideng_usb_meter.protocol.rdusb import (
+    RdUsbStatus,
+    parse_index,
+    parse_update,
+    socketio_path,
+)
+from custom_components.ruideng_usb_meter.protocol.um import ChargingMode
+
+from .rdusb_fakes import INDEX_HTML, index_html, update_payload
+
+
+def test_recorded_start_page() -> None:
+    # Captured from a live rd-usb (Docker image kolinger/rd-usb) with no meter connected.
+    info = parse_index(INDEX_HTML)
+    assert info.version == "UM34C"
+    assert info.model == "UM34C"
+    assert info.status is RdUsbStatus.DISCONNECTED
+    assert info.prefix == "/"
+    assert not info.is_tc66
+
+
+@pytest.mark.parametrize(
+    ("version", "model", "is_tc66"),
+    [("TC66C-USB", "TC66C", True), ("UM25C-Serial", "UM25C", False), ("TC66C", "TC66C", True)],
+)
+def test_version_variants(version: str, model: str, *, is_tc66: bool) -> None:
+    info = parse_index(index_html(version=version, status="Connected", prefix="/rd-usb"))
+    assert info.version == version
+    assert info.model == model
+    assert info.is_tc66 is is_tc66
+    assert info.status is RdUsbStatus.CONNECTED
+    assert info.prefix == "/rd-usb"
+
+
+def test_not_an_rd_usb_page() -> None:
+    with pytest.raises(FrameError, match="not an rd-usb start page"):
+        parse_index("<html><body>Hello</body></html>")
+
+
+def test_unknown_status() -> None:
+    with pytest.raises(FrameError, match="Unknown rd-usb status"):
+        parse_index(index_html(status="Exploding"))
+
+
+def test_um_update() -> None:
+    reading = parse_update(update_payload(), "UM34C")
+    assert reading.model == "UM34C"
+    assert reading.voltage == pytest.approx(5.12)
+    assert reading.current == pytest.approx(1.234)
+    assert reading.power == pytest.approx(6.318)
+    assert reading.temperature_c == 31
+    assert reading.resistance == pytest.approx(4.1)
+    assert reading.accumulated_charge_mah == 150
+    assert reading.accumulated_energy_mwh == 760
+    assert reading.data_plus == pytest.approx(0.60)
+    assert reading.data_minus == pytest.approx(0.59)
+    assert reading.charging_mode is ChargingMode.QC2
+
+
+def test_unmapped_um_mode_is_unknown() -> None:
+    assert (
+        parse_update(update_payload(mode="id: 42"), "UM24C").charging_mode is ChargingMode.UNKNOWN
+    )
+
+
+def test_tc66_has_no_charging_mode() -> None:
+    # For the TC66, rd-usb's mode column is a guess from the data line voltages.
+    assert parse_update(update_payload(mode="Apple 2.4A"), "TC66C").charging_mode is None
+
+
+def test_unparseable_data_lines() -> None:
+    reading = parse_update(update_payload(data_line="garbage"), "UM34C")
+    assert reading.data_plus is None
+    assert reading.data_minus is None
+
+
+def test_dict_payload_accepted() -> None:
+    assert parse_update(json.loads(update_payload()), "UM34C").voltage == pytest.approx(5.12)
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ("{not json", "not JSON"),
+        ('{"table": []}', "no graph object"),
+        ('{"graph": {"voltage": "5 V"}}', "no numeric 'voltage'"),
+        ('{"graph": {"voltage": true}}', "no numeric 'voltage'"),
+        ("[]", "no graph object"),
+    ],
+)
+def test_bad_updates(payload: str, message: str) -> None:
+    with pytest.raises(FrameError, match=message):
+        parse_update(payload, "UM34C")
+
+
+@pytest.mark.parametrize(
+    ("url", "prefix", "expected"),
+    [
+        ("http://nas:5000/", "/", "socket.io"),
+        ("http://nas:5000/", "/rd-usb", "rd-usb/socket.io"),
+        ("http://proxy/meters/rd-usb/", "/rd-usb", "meters/rd-usb/socket.io"),
+    ],
+)
+def test_socketio_path(url: str, prefix: str, expected: str) -> None:
+    assert socketio_path(URL(url), prefix) == expected

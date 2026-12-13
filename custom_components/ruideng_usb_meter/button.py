@@ -10,7 +10,7 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import RdTechConfigEntry, RdTechCoordinator, UmRuntime
+from .coordinator import RdTechConfigEntry, RdTechCoordinator, TcRuntime, UmRuntime
 from .entity import RdTechEntity
 from .protocol.meters import TcMeter, UmMeter
 from .protocol.tc import TcCommand, TcReading
@@ -90,7 +90,7 @@ async def async_setup_entry(
     if isinstance(runtime, UmRuntime):
         um = runtime.coordinator
         async_add_entities(RdButton(um, runtime.meter, d) for d in um_buttons(um.data.model))
-    else:
+    elif isinstance(runtime, TcRuntime):
         async_add_entities(RdButton(runtime.coordinator, runtime.meter, d) for d in TC_BUTTONS)
 
 

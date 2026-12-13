@@ -45,9 +45,10 @@ show_error_codes = true
 allow_redefinition = false
 explicit_package_bases = true
 
-# The Home Assistant test harness ships without a py.typed marker; only tests import it.
+# Packages without a py.typed marker or stubs: the Home Assistant test harness (tests only) and
+# python-socketio (wrapped behind the typed _SocketClient protocol in protocol/rdusb.py).
 [[tool.mypy.overrides]]
-module = ["pytest_homeassistant_custom_component.*"]
+module = ["pytest_homeassistant_custom_component.*", "socketio"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

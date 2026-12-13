@@ -8,35 +8,39 @@ from homeassistant.helpers.entity import EntityDescription
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_MODEL, DOMAIN, MANUFACTURER
-from .coordinator import RdTechCoordinator
+from .coordinator import RdTechCoordinator, Reading
 from .protocol.tc import TcReading
-from .protocol.um import UmReading
 
 
-class RdTechEntity[R: UmReading | TcReading](CoordinatorEntity[RdTechCoordinator[R]]):
-    """An entity of one meter device."""
+class RdTechEntity[R: Reading](CoordinatorEntity[RdTechCoordinator[R]]):
+    """An entity of one meter device.
+
+    The unique ID depends only on the entry and the entity key, never on the transport, so
+    switching an entry between a direct connection and rd-usb keeps entity IDs and history.
+    """
 
     _attr_has_entity_name = True
 
     def __init__(self, coordinator: RdTechCoordinator[R], description: EntityDescription) -> None:
-        """Attach to the meter device; the first poll has already succeeded."""
+        """Attach to the meter device."""
         super().__init__(coordinator)
         entry = coordinator.config_entry
         base_id = entry.unique_id or entry.entry_id
         self.entity_description = description
         self._attr_unique_id = f"{base_id}_{description.key}"
-        reading = coordinator.data
         address = entry.data.get(CONF_ADDRESS)
-        self._attr_device_info = DeviceInfo(
+        device = DeviceInfo(
             identifiers={(DOMAIN, base_id)},
-            connections={(CONNECTION_BLUETOOTH, str(address))} if address else set(),
             manufacturer=MANUFACTURER,
-            model=str(entry.data.get(CONF_MODEL) or _model_name(reading)),
+            # Every entry stores the model; the config flow learns it from the first reading.
+            model=str(entry.data[CONF_MODEL]),
             name=entry.title,
-            sw_version=reading.firmware if isinstance(reading, TcReading) else None,
-            serial_number=str(reading.serial_number) if isinstance(reading, TcReading) else None,
         )
-
-
-def _model_name(reading: UmReading | TcReading) -> str:
-    return reading.model.name if isinstance(reading, UmReading) else reading.model
+        if address:
+            device["connections"] = {(CONNECTION_BLUETOOTH, str(address))}
+        # Only a direct TC66 connection reports these; leave them untouched otherwise.
+        reading = coordinator.data
+        if isinstance(reading, TcReading):
+            device["sw_version"] = reading.firmware
+            device["serial_number"] = str(reading.serial_number)
+        self._attr_device_info = device

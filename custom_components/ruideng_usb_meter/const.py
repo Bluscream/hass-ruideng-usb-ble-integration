@@ -22,6 +22,15 @@ MAX_SCAN_INTERVAL: Final = 3600
 UM_BAUDRATE: Final = 9600
 TC_BAUDRATE: Final = 115200
 
+CONF_RDUSB_URL: Final = "rdusb_url"
+# The direct transport an entry used before it was switched to rd-usb, so it can switch back.
+CONF_DIRECT_TRANSPORT: Final = "direct_transport"
+RDUSB_SESSION_NAME: Final = "Home Assistant"
+RDUSB_RATE: Final = 1.0
+# rd-usb pushes at its own rate; data older than this marks the entities unavailable.
+RDUSB_MIN_STALE_AFTER: Final = 30.0
+RDUSB_SERVICE_TYPE: Final = "_rd-usb._tcp.local."
+
 
 class Transport(StrEnum):
     """How Home Assistant reaches the meter."""
@@ -29,6 +38,7 @@ class Transport(StrEnum):
     BLE = "ble"
     RFCOMM = "rfcomm"
     SERIAL = "serial"
+    RDUSB = "rdusb"
 
 
 class Family(StrEnum):

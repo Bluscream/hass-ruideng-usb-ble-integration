@@ -1,4 +1,4 @@
-"""RDTech/RuiDeng USB power meters (UM24C, UM25C, UM34C, TC66, TC66C)."""
+"""RuiDeng/RDTech USB power meters (UM24C, UM25C, UM34C, TC66, TC66C)."""
 
 from __future__ import annotations
 
@@ -6,7 +6,16 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 
-from .coordinator import RdTechConfigEntry, RdTechCoordinator, TcRuntime, UmRuntime, build_meter
+from .const import CONF_TRANSPORT, DOMAIN, Transport
+from .coordinator import (
+    RdTechConfigEntry,
+    RdTechCoordinator,
+    TcRuntime,
+    UmRuntime,
+    build_meter,
+    build_rdusb_runtime,
+)
+from .protocol.errors import RdTechError
 from .protocol.meters import UmMeter
 
 PLATFORMS: list[Platform] = [
@@ -15,11 +24,22 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
+    Platform.SWITCH,
 ]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: RdTechConfigEntry) -> bool:
-    """Connect to the meter, read once and set up the platforms."""
+    """Connect to the meter (or rd-usb), read once and set up the platforms."""
+    if entry.data[CONF_TRANSPORT] == Transport.RDUSB:
+        await _async_setup_rdusb(hass, entry)
+    else:
+        await _async_setup_direct(hass, entry)
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def _async_setup_direct(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:
     meter = build_meter(hass, entry.data)
     runtime: UmRuntime | TcRuntime
     if isinstance(meter, UmMeter):
@@ -32,19 +52,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: RdTechConfigEntry) -> bo
         await meter.close()
         raise
     entry.runtime_data = runtime
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    return True
+
+
+async def _async_setup_rdusb(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:
+    runtime = build_rdusb_runtime(hass, entry)
+    try:
+        await runtime.client.start()
+    except RdTechError as err:
+        await runtime.client.stop()
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="rdusb_unreachable",
+            translation_placeholders={"error": str(err)},
+        ) from err
+    # rd-usb may be idle; setup still succeeds so the connect switch can start it.
+    await runtime.coordinator.async_refresh()
+    entry.runtime_data = runtime
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: RdTechConfigEntry) -> bool:
     """Unload the platforms and disconnect."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        await entry.runtime_data.meter.close()
+        await entry.runtime_data.async_close()
     return unloaded
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:
-    """Reload so a changed poll interval takes effect."""
+    """Reload so a changed poll interval or transport takes effect."""
     await hass.config_entries.async_reload(entry.entry_id)
