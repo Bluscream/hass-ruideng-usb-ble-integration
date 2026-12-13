@@ -21,7 +21,9 @@ ignore = [
 "tests/**" = [
   "S101",    # pytest asserts
   "PLR2004", # expected values in tests are literal on purpose
+  "D102",    # test doubles mirror the documented interfaces they stand in for
   "D103",    # test names describe themselves
+  "D104",    # the tests package needs no docstring
   "SLF001",  # tests reach into private helpers deliberately
 ]
 
@@ -42,6 +44,11 @@ warn_unused_configs = true
 show_error_codes = true
 allow_redefinition = false
 explicit_package_bases = true
+
+# The Home Assistant test harness ships without a py.typed marker; only tests import it.
+[[tool.mypy.overrides]]
+module = ["pytest_homeassistant_custom_component.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

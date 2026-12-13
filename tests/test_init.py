@@ -1,0 +1,254 @@
+"""Setup, entities, commands, availability and unload."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import CONF_ADDRESS, CONF_PORT, STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+
+from custom_components.ruideng_usb_meter.const import (
+    CONF_FAMILY,
+    CONF_MODEL,
+    CONF_TRANSPORT,
+    DOMAIN,
+    Family,
+    Transport,
+)
+from custom_components.ruideng_usb_meter.protocol.um import UmModel
+
+from .conftest import BleSim, MeterSim
+
+
+async def _setup(hass: HomeAssistant, family: Family, unique_id: str) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=unique_id,
+        title="Meter",
+        data={CONF_TRANSPORT: Transport.SERIAL, CONF_FAMILY: family, CONF_PORT: "/dev/ttyUSB0"},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def _entity_id(hass: HomeAssistant, platform: str, entry: MockConfigEntry, key: str) -> str:
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, f"{entry.unique_id}_{key}")
+    assert entity_id is not None, f"{platform} {key} missing"
+    return entity_id
+
+
+def _keys(hass: HomeAssistant, entry: MockConfigEntry, platform: str) -> set[str]:
+    prefix = f"{entry.unique_id}_"
+    return {
+        e.unique_id.removeprefix(prefix)
+        for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        if e.domain == platform
+    }
+
+
+GROUP_KEYS = {f"group_{i}_{kind}" for i in range(10) for kind in ("charge", "energy")}
+UM_SENSOR_KEYS = {
+    "voltage",
+    "current",
+    "power",
+    "resistance",
+    "temperature",
+    "temperature_f",
+    "data_plus",
+    "data_minus",
+    "charging_mode",
+    "selected_group_charge",
+    "selected_group_energy",
+    "record_charge",
+    "record_energy",
+    "record_time",
+    "screen",
+} | GROUP_KEYS
+
+
+@pytest.mark.usefixtures("sim")
+async def test_um25c_entities_and_states(hass: HomeAssistant) -> None:
+    entry = await _setup(hass, Family.UM, "um25c")
+    assert entry.state is ConfigEntryState.LOADED
+    assert _keys(hass, entry, "sensor") == UM_SENSOR_KEYS
+    assert _keys(hass, entry, "binary_sensor") == {"recording"}
+    assert _keys(hass, entry, "button") == {
+        "next_screen",
+        "previous_screen",
+        "rotate_screen",
+        "clear_group",
+    }
+    assert _keys(hass, entry, "number") == {"brightness", "screen_timeout", "record_threshold"}
+    assert _keys(hass, entry, "select") == {"data_group"}
+
+    voltage = hass.states.get(_entity_id(hass, "sensor", entry, "voltage"))
+    assert voltage is not None
+    assert float(voltage.state) == pytest.approx(5.123)
+    group = hass.states.get(_entity_id(hass, "sensor", entry, "group_9_energy"))
+    assert group is not None
+    assert group.state == "900"
+    assert group.attributes["friendly_name"] == "Meter Group 9 energy"
+    assert group.attributes["state_class"] == "total_increasing"
+    selected = hass.states.get(_entity_id(hass, "sensor", entry, "selected_group_charge"))
+    assert selected is not None
+    assert selected.state == "30"
+    mode = hass.states.get(_entity_id(hass, "sensor", entry, "charging_mode"))
+    assert mode is not None
+    assert mode.state == "qc3"
+    recording = hass.states.get(_entity_id(hass, "binary_sensor", entry, "recording"))
+    assert recording is not None
+    assert recording.state == "on"
+    data_group = hass.states.get(_entity_id(hass, "select", entry, "data_group"))
+    assert data_group is not None
+    assert data_group.state == "3"
+
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, "um25c"), entry.entry_id)
+    assert device is not None
+    assert device.model == "UM25C"
+    assert device.manufacturer == "RuiDeng (RDTech)"
+
+
+async def test_um24c_has_next_group_instead_of_select(hass: HomeAssistant, sim: MeterSim) -> None:
+    sim.um.model = UmModel.UM24C
+    entry = await _setup(hass, Family.UM, "um24c")
+    assert "next_group" in _keys(hass, entry, "button")
+    assert "previous_screen" not in _keys(hass, entry, "button")
+    assert _keys(hass, entry, "select") == set()
+    assert "selected_group" in _keys(hass, entry, "sensor")
+
+
+type ServiceCall = tuple[str, str, str, dict[str, object]]
+
+
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        (("button", "next_screen", "press", {}), b"\xf1"),
+        (("button", "previous_screen", "press", {}), b"\xf3"),
+        (("button", "rotate_screen", "press", {}), b"\xf2"),
+        (("button", "clear_group", "press", {}), b"\xf4"),
+        (("number", "brightness", "set_value", {"value": 2}), b"\xd2"),
+        (("number", "screen_timeout", "set_value", {"value": 9}), b"\xe9"),
+        (("number", "record_threshold", "set_value", {"value": 0.2}), b"\xc4"),
+        (("select", "data_group", "select_option", {"option": "5"}), b"\xa5"),
+    ],
+)
+async def test_um_commands(
+    hass: HomeAssistant, sim: MeterSim, call: ServiceCall, expected: bytes
+) -> None:
+    platform, key, service, data = call
+    entry = await _setup(hass, Family.UM, "um25c")
+    before = len(sim.writes)
+    await hass.services.async_call(
+        platform,
+        service,
+        {"entity_id": _entity_id(hass, platform, entry, key), **data},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    # The command goes out, followed by a refresh poll.
+    assert sim.writes[before] == expected
+    assert sim.writes[before + 1 :] == [b"\xf0"]
+
+
+async def test_unavailable_while_meter_silent(hass: HomeAssistant, sim: MeterSim) -> None:
+    entry = await _setup(hass, Family.UM, "um25c")
+    entity_id = _entity_id(hass, "sensor", entry, "voltage")
+    sim.silent = True
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_UNAVAILABLE
+    sim.silent = False
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=20))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert float(state.state) == pytest.approx(5.123)
+
+
+async def test_setup_retries_when_meter_off(hass: HomeAssistant, sim: MeterSim) -> None:
+    sim.silent = True
+    entry = await _setup(hass, Family.UM, "um25c")
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert all(not link.is_open for link in sim.links)
+
+
+async def test_unload_closes_link(hass: HomeAssistant, sim: MeterSim) -> None:
+    entry = await _setup(hass, Family.UM, "um25c")
+    assert sim.links[-1].is_open
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert not sim.links[-1].is_open
+
+
+async def test_tc66_serial(hass: HomeAssistant, sim: MeterSim) -> None:
+    entry = await _setup(hass, Family.TC66, "tc66_123456")
+    sensors = _keys(hass, entry, "sensor")
+    assert sensors == {
+        "voltage",
+        "current",
+        "power",
+        "resistance",
+        "temperature",
+        "data_plus",
+        "data_minus",
+        "group_0_charge",
+        "group_0_energy",
+        "group_1_charge",
+        "group_1_energy",
+    }
+    assert _keys(hass, entry, "button") == {"next_screen", "previous_screen", "rotate_screen"}
+    assert _keys(hass, entry, "number") == set()
+    assert _keys(hass, entry, "select") == set()
+    assert _keys(hass, entry, "binary_sensor") == set()
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, "tc66_123456"), entry.entry_id
+    )
+    assert device is not None
+    assert device.sw_version == "1.14"
+    assert device.serial_number == "123456"
+    await hass.services.async_call(
+        "button",
+        "press",
+        {"entity_id": _entity_id(hass, "button", entry, "rotate_screen")},
+        blocking=True,
+    )
+    assert b"rotat" in sim.writes
+
+
+async def test_tc66c_ble(hass: HomeAssistant, ble_sim: BleSim) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="AA:BB:CC:DD:EE:FF",
+        title="TC66C",
+        data={
+            CONF_TRANSPORT: Transport.BLE,
+            CONF_FAMILY: Family.TC66,
+            CONF_ADDRESS: "AA:BB:CC:DD:EE:FF",
+            CONF_MODEL: "TC66C",
+        },
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    power = hass.states.get(_entity_id(hass, "sensor", entry, "power"))
+    assert power is not None
+    assert float(power.state) == pytest.approx(6.325)
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, "AA:BB:CC:DD:EE:FF"), entry.entry_id
+    )
+    assert device is not None
+    assert device.model == "TC66C"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert ble_sim.clients[0].disconnects == 1

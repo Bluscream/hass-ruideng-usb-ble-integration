@@ -1,0 +1,17 @@
+# Newest harness release; it pins homeassistant==2026.10.4.
+pytest-homeassistant-custom-component==0.13.375
+pytest-timeout==2.4.0
+# Integration requirements (manifest.json).
+pyserial==3.5
+python-socketio==5.19.0
+# Requirements of the core components this integration depends on (their manifests, HA 2026.10).
+aiousbwatcher==1.1.2
+serialx==1.11.0
+bluetooth-adapters==2.4.0
+bluetooth-auto-recovery==1.6.4
+dbus-fast==5.0.22
+aiohasupervisor==0.6.0
+# Tooling.
+types-pyserial==3.5.0.20261206
+ruff==0.17.7
+mypy==2.4.1

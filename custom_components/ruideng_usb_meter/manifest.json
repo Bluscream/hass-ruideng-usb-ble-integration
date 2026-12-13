@@ -1,6 +1,6 @@
 {
-  "domain": "rdtech_usb_meter",
-  "name": "RDTech USB Meter",
+  "domain": "ruideng_usb_meter",
+  "name": "RuiDeng USB Meter",
   "bluetooth": [
     {
       "local_name": "TC66*",
@@ -14,11 +14,11 @@
   "codeowners": [],
   "config_flow": true,
   "dependencies": ["bluetooth_adapters"],
-  "documentation": "https://github.com/Bluscream/ha-rdtech-usb-meter",
+  "documentation": "https://github.com/Bluscream/hass-ruideng-usb-ble-integration",
   "integration_type": "device",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/Bluscream/ha-rdtech-usb-meter/issues",
-  "loggers": ["custom_components.rdtech_usb_meter.protocol"],
+  "issue_tracker": "https://github.com/Bluscream/hass-ruideng-usb-ble-integration/issues",
+  "loggers": ["custom_components.ruideng_usb_meter.protocol"],
   "requirements": ["pyserial==3.5"],
   "version": "0.1.0"
 }

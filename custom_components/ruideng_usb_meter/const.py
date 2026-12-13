@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Final
 
-DOMAIN: Final = "rdtech_usb_meter"
+DOMAIN: Final = "ruideng_usb_meter"
 MANUFACTURER: Final = "RuiDeng (RDTech)"
 
 CONF_TRANSPORT: Final = "transport"

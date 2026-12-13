@@ -1,0 +1,141 @@
+"""Shared fixtures: every link the integration opens is a scripted FakeLink."""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from dataclasses import dataclass, field
+from unittest.mock import patch
+
+import pytest
+from bleak.backends.device import BLEDevice
+from bleak.backends.scanner import AdvertisementData
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+
+from custom_components.ruideng_usb_meter.protocol import meters
+from custom_components.ruideng_usb_meter.protocol.tc import TcCommand
+from custom_components.ruideng_usb_meter.protocol.um import UmCommand
+
+from .fakes import FakeBleClient, FakeLink, ble_client
+from .frames import TcFields, UmFields, tc_response, um_frame
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
+    """Let Home Assistant load the integration from custom_components."""
+
+
+@pytest.fixture(autouse=True)
+def fast_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep failure paths quick."""
+    monkeypatch.setattr(meters, "RESPONSE_TIMEOUT", 0.2)
+    monkeypatch.setattr(meters, "UM_COMMAND_SETTLE", 0)
+
+
+@dataclass
+class MeterSim:
+    """The simulated meter behind every link: change its fields to change its answers."""
+
+    um: UmFields = field(default_factory=UmFields)
+    tc: TcFields = field(default_factory=TcFields)
+    silent: bool = False
+    links: list[FakeLink] = field(default_factory=list)
+
+    def respond(self, data: bytes) -> bytes:
+        """Answer a poll the way the configured meter would."""
+        if self.silent:
+            return b""
+        if data == UmCommand.REQUEST_DATA:
+            return um_frame(self.um)
+        if data == TcCommand.GET_VALUES.serial_bytes():
+            return tc_response(self.tc)
+        return b""
+
+    def make_link(self, *_args: object) -> FakeLink:
+        """Stand in for RfcommLink/SerialLink construction."""
+        link = FakeLink(respond=self.respond)
+        self.links.append(link)
+        return link
+
+    @property
+    def writes(self) -> list[bytes]:
+        """Every byte string written on any link, in order."""
+        return [data for link in self.links for data in link.writes]
+
+
+@pytest.fixture
+def sim() -> Generator[MeterSim]:
+    """Replace the real links with links to a simulated meter."""
+    simulator = MeterSim()
+    with (
+        patch(
+            "custom_components.ruideng_usb_meter.coordinator.SerialLink",
+            side_effect=simulator.make_link,
+        ),
+        patch(
+            "custom_components.ruideng_usb_meter.coordinator.RfcommLink",
+            side_effect=simulator.make_link,
+        ),
+    ):
+        yield simulator
+
+
+@dataclass
+class BleSim:
+    """The simulated TC66C behind the BLE stack."""
+
+    in_range: bool = True
+    clients: list[FakeBleClient] = field(default_factory=list)
+
+    async def establish(self, *_args: object, **_kwargs: object) -> FakeBleClient:
+        """Stand in for bleak_retry_connector.establish_connection."""
+        client = ble_client(
+            *meters.TC_BLE_CHARACTERISTICS[1], ["write-without-response"], tc_response()
+        )
+        self.clients.append(client)
+        return client
+
+    def lookup(self, _hass: object, address: str, *, connectable: bool) -> BLEDevice | None:
+        """Stand in for bluetooth.async_ble_device_from_address."""
+        assert connectable
+        return BLEDevice(address, "TC66C", None) if self.in_range else None
+
+
+@pytest.fixture
+def ble_sim(monkeypatch: pytest.MonkeyPatch) -> BleSim:
+    """Replace the BLE stack with a simulated TC66C."""
+    simulator = BleSim()
+    monkeypatch.setattr(meters, "establish_connection", simulator.establish)
+    monkeypatch.setattr(
+        "custom_components.ruideng_usb_meter.coordinator.bluetooth.async_ble_device_from_address",
+        simulator.lookup,
+    )
+    return simulator
+
+
+def tc66c_service_info(
+    name: str = "TC66C", address: str = "AA:BB:CC:DD:EE:FF"
+) -> BluetoothServiceInfoBleak:
+    """Build an advertisement as the Bluetooth integration would hand it over."""
+    device = BLEDevice(address, name, None)
+    return BluetoothServiceInfoBleak(
+        name=name,
+        address=address,
+        rssi=-60,
+        manufacturer_data={},
+        service_data={},
+        service_uuids=["0000ffe0-0000-1000-8000-00805f9b34fb"],
+        source="local",
+        device=device,
+        advertisement=AdvertisementData(
+            local_name=name,
+            manufacturer_data={},
+            service_data={},
+            service_uuids=["0000ffe0-0000-1000-8000-00805f9b34fb"],
+            tx_power=None,
+            rssi=-60,
+            platform_data=(),
+        ),
+        connectable=True,
+        time=0,
+        tx_power=None,
+    )
