@@ -251,3 +251,15 @@ async def test_options_adapter_only_for_rfcomm(hass: HomeAssistant) -> None:
     schema = result["data_schema"]
     assert schema is not None
     assert CONF_ADAPTER not in {str(key) for key in schema.schema}
+
+
+async def test_options_keep_adapter_while_on_rdusb(hass: HomeAssistant) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_TRANSPORT: Transport.RDUSB},
+        options={CONF_ADAPTER: "2C:CF:67:00:00:01"},
+    )
+    entry.add_to_hass(hass)
+    flow_id = await _settings(hass, entry)
+    await hass.config_entries.options.async_configure(flow_id, {CONF_SCAN_INTERVAL: 7})
+    assert entry.options == {CONF_ADAPTER: "2C:CF:67:00:00:01", CONF_SCAN_INTERVAL: 7}

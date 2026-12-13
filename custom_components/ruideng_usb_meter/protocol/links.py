@@ -17,7 +17,7 @@ from .errors import TransportError
 READ_TIMEOUT = 1.0
 CONNECT_TIMEOUT = 15.0
 MIN_BACKOFF = 5.0
-MAX_BACKOFF = 300.0
+MAX_BACKOFF = 60.0
 
 
 class StreamLink(Protocol):

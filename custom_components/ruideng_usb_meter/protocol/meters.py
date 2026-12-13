@@ -52,6 +52,9 @@ class _StreamMeter:
                 # The thread cannot be interrupted; hold the lock until it is done with the
                 # link so nothing else touches the link concurrently.
                 await asyncio.wait({worker})
+                if not worker.cancelled() and (error := worker.exception()) is not None:
+                    # Retrieved so asyncio does not log "exception was never retrieved".
+                    _LOGGER.debug("Exchange cancelled; the worker then failed: %s", error)
                 raise
             except TransportError:
                 await asyncio.to_thread(self._link.close)

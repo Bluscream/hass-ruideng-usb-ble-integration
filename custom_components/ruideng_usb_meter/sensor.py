@@ -299,8 +299,12 @@ def rdusb_sensors(family: Family, model: str) -> list[RdSensorDescription[RdUsbR
                 key="charging_mode",
                 translation_key="charging_mode",
                 device_class=SensorDeviceClass.ENUM,
-                options=[mode.value for mode in ChargingMode],
-                value_fn=lambda r: r.charging_mode.value if r.charging_mode else None,
+                options=[mode.value for mode in ChargingMode if mode is not ChargingMode.UNKNOWN],
+                value_fn=lambda r: (
+                    None
+                    if r.charging_mode in {None, ChargingMode.UNKNOWN}
+                    else r.charging_mode.value
+                ),
             )
         )
     return descriptions

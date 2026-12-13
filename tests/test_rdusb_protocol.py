@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import cast
 
+import aiohttp
 import pytest
 from yarl import URL
 
 from custom_components.ruideng_usb_meter.protocol.errors import FrameError
 from custom_components.ruideng_usb_meter.protocol.rdusb import (
+    MAX_PAGE_BYTES,
+    RdUsbClient,
     RdUsbServerInfo,
     RdUsbStatus,
     parse_index,
@@ -156,3 +163,53 @@ def test_non_finite_values_rejected(bad: str) -> None:
     text = json.dumps(payload).replace(f'"{bad}"', bad)
     with pytest.raises(FrameError, match="non-finite"):
         parse_update(text, "UM34C")
+
+
+class _PieceStream:
+    """aiohttp's StreamReader as seen by the client, delivering a body in small pieces."""
+
+    def __init__(self, body: bytes, piece: int) -> None:
+        self._pieces = [body[i : i + piece] for i in range(0, len(body), piece)]
+
+    def read(self, _n: int = -1) -> None:
+        msg = "read(n) returns only what is buffered; the client must iterate"
+        raise AssertionError(msg)
+
+    async def iter_chunked(self, _size: int) -> AsyncIterator[bytes]:
+        for piece in self._pieces:
+            yield piece
+
+
+class _PieceSession:
+    """Just enough of aiohttp.ClientSession for RdUsbClient.fetch_info."""
+
+    closed = False
+
+    def __init__(self, body: bytes, piece: int) -> None:
+        self._body = body
+        self._piece = piece
+
+    @asynccontextmanager
+    async def get(self, _url: object, **_kwargs: object) -> AsyncIterator[SimpleNamespace]:
+        yield SimpleNamespace(
+            raise_for_status=lambda: None, content=_PieceStream(self._body, self._piece)
+        )
+
+
+def _piece_client(body: bytes, piece: int = 1400) -> RdUsbClient:
+    session = cast("aiohttp.ClientSession", _PieceSession(body, piece))
+    return RdUsbClient(URL("http://nas:5010/"), session, stale_after=30)
+
+
+async def test_page_arriving_in_pieces_is_read_whole() -> None:
+    # The live page is ~31 KB and arrives in TCP-sized pieces.
+    body = LIVE_INDEX.encode()
+    assert len(body) > 30_000
+    assert len(body) < MAX_PAGE_BYTES
+    info = await _piece_client(body).fetch_info()
+    assert info.status is RdUsbStatus.CONNECTED
+
+
+async def test_page_over_cap_in_pieces_is_rejected() -> None:
+    with pytest.raises(FrameError, match="too large"):
+        await _piece_client(b"x" * (MAX_PAGE_BYTES + 1), piece=8192).fetch_info()

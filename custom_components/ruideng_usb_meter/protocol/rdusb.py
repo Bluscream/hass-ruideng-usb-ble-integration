@@ -294,13 +294,16 @@ class RdUsbClient:
                 url, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
             ) as response:
                 response.raise_for_status()
-                body = await response.content.read(MAX_PAGE_BYTES + 1)
+                # read(n) returns only what is buffered, so collect chunks up to the cap.
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(8192):
+                    body += chunk
+                    if len(body) > MAX_PAGE_BYTES:
+                        msg = f"The page at {redact(self._base_url)} is too large to be rd-usb"
+                        raise FrameError(msg)
         except (aiohttp.ClientError, TimeoutError) as err:
             msg = f"Could not reach rd-usb at {redact(self._base_url)}: {err}"
             raise TransportError(msg) from err
-        if len(body) > MAX_PAGE_BYTES:
-            msg = f"The page at {redact(self._base_url)} is too large to be rd-usb"
-            raise FrameError(msg)
         self.info = parse_index(body.decode("utf-8", errors="replace"))
         self.status = self.info.status
         return self.info
@@ -348,13 +351,22 @@ class RdUsbClient:
         the start page first; the user may have changed them in rd-usb since the last read.
         """
         info = await self.fetch_info()
-        if info.version is None:
-            msg = "rd-usb has no meter type selected; choose one in rd-usb first"
-            raise RdTechError(msg)
+        version = info.version
+        if version is None:
+            if not self._model_hint:
+                msg = "rd-usb has no meter type selected; choose one in rd-usb first"
+                raise RdTechError(msg)
+            # The entry's model is rd-usb's option value for a Bluetooth/USB meter of that type.
+            version = self._model_hint
+            _LOGGER.info(
+                "rd-usb at %s marks no meter type; opening it as %s",
+                redact(self._base_url),
+                version,
+            )
         await self._emit(
             "open",
             {
-                "version": info.version,
+                "version": version,
                 "name": info.session_name or fallback_session_name,
                 "rate": info.rate,
             },

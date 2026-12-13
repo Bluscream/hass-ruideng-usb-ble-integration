@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import gc
+import threading
 
 import pytest
 from bleak.backends.device import BLEDevice
@@ -264,3 +266,28 @@ async def test_tc_ble_failed_disconnect_is_ignored(monkeypatch: pytest.MonkeyPat
     await meter.read()
     await meter.close()
     assert client.disconnects == 1
+
+
+async def test_cancelled_exchange_retrieves_worker_error() -> None:
+    unhandled: list[dict[str, object]] = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, ctx: unhandled.append(ctx))
+    started = threading.Event()
+    release = threading.Event()
+
+    def respond(_data: bytes) -> bytes:
+        started.set()
+        release.wait(5)
+        msg = "meter vanished"
+        raise TransportError(msg)
+
+    meter = UmMeter(FakeLink(respond=respond))
+    task = asyncio.ensure_future(meter.read())
+    await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    gc.collect()
+    await asyncio.sleep(0)
+    assert unhandled == []

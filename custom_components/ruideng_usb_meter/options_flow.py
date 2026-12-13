@@ -56,6 +56,9 @@ class RdTechOptionsFlow(OptionsFlow):
                 **options,
                 CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
             }
+            if not rfcomm:
+                # The field is hidden; keep the adapter for when the entry switches back.
+                return self.async_create_entry(data=new)
             new.pop(CONF_ADAPTER, None)
             adapter_text = str(user_input.get(CONF_ADAPTER) or "").strip()
             adapter = normalize_mac(adapter_text) if adapter_text else None

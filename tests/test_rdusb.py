@@ -17,7 +17,6 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_PORT, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
@@ -275,10 +274,12 @@ async def test_live_server_updates_feed_entities(hass: HomeAssistant, rdusb: RdU
     # The sensor shows the last of the recorded updates.
     assert float(_state(hass, _entity_id(hass, "sensor", entry, "current"))) == pytest.approx(1.038)
     assert _state(hass, _entity_id(hass, "sensor", entry, "charging_mode")) == "dcp_1_5a"
-    # The live page names no meter type, so turning the session on must refuse, not guess.
-    with pytest.raises(HomeAssistantError):
-        await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
-    assert ("open", ANY) not in rdusb.sockets.last.emitted
+    # The live page names no meter type; the switch opens the entry's configured model.
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
+    assert rdusb.sockets.last.emitted[-1] == (
+        "open",
+        {"version": "UM34C", "name": ANY, "rate": 1.0},
+    )
 
 
 async def test_zeroconf_skips_server_used_by_switched_entry(hass: HomeAssistant) -> None:
@@ -566,3 +567,24 @@ async def test_switch_follows_status_while_no_data(hass: HomeAssistant, rdusb: R
     await rdusb.sockets.last.fire("disconnected")
     await hass.async_block_till_done(wait_background_tasks=True)
     assert _state(hass, switch) == STATE_OFF
+
+
+async def test_unknown_mode_via_rdusb_has_no_state(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    entry = _rdusb_entry()
+    await _setup(hass, entry)
+    await rdusb.sockets.last.fire("update", update_payload(mode="Mystery"))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mode = _entity_id(hass, "sensor", entry, "charging_mode")
+    assert _state(hass, mode) == "unknown"
+    state = hass.states.get(mode)
+    assert state is not None
+    assert "unknown" not in state.attributes["options"]
+
+
+async def test_refuses_open_without_any_model(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    rdusb.http.clear_requests()
+    rdusb.http.get(BASE, text=LIVE_INDEX)
+    client = RdUsbClient(URL(BASE), async_get_clientsession(hass), stale_after=30)
+    await client.start()
+    with pytest.raises(RdTechError, match="no meter type"):
+        await client.open_meter("Home Assistant")

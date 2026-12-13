@@ -27,7 +27,7 @@ server**. Each meter becomes one device with every value its protocol reports.
   the PIN is usually `1234` (a UM34C tested here connected without pairing). The RFCOMM channel
   is 1. The meters publish **no SDP records** (`sdptool browse` returns nothing), so the
   integration never looks the channel up; it connects to the channel stored in the entry. After a
-  failed connect it waits 5 s, doubling up to 5 min, before paging the meter again, so a switched-off
+  failed connect it waits 5 s, doubling up to 60 s, before paging the meter again, so a switched-off
   meter does not keep the adapter busy. On hosts with several adapters, the options can pin the
   local adapter by its MAC.
 - **Serial** accepts any pyserial port or URL: `/dev/serial/by-id/…`, `/dev/rfcomm0`,
