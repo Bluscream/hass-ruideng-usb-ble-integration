@@ -1,0 +1,136 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Connect a USB meter",
+        "description": "Choose how Home Assistant reaches the meter.",
+        "menu_options": {
+          "ble": "TC66C over Bluetooth Low Energy",
+          "rfcomm": "UM24C / UM25C / UM34C over Bluetooth classic",
+          "serial": "Serial port (TC66/TC66C USB, or a UM meter's serial port)"
+        }
+      },
+      "ble": {
+        "title": "TC66C over Bluetooth Low Energy",
+        "description": "Pick a meter seen by a Bluetooth adapter or ESPHome Bluetooth proxy.",
+        "data": { "address": "Meter" }
+      },
+      "bluetooth_confirm": {
+        "description": "Set up {name}? Home Assistant reads it once to check the connection."
+      },
+      "rfcomm": {
+        "title": "UM series over Bluetooth classic",
+        "description": "Needs a Bluetooth adapter on the Home Assistant host with classic (BR/EDR) support; ESPHome proxies only relay Bluetooth Low Energy. Pair the meter first if your host requires it (the PIN is usually 1234).",
+        "data": {
+          "address": "Bluetooth address",
+          "channel": "RFCOMM channel"
+        },
+        "data_description": {
+          "address": "For example 00:15:A3:00:12:34.",
+          "channel": "The meters use channel 1."
+        }
+      },
+      "serial": {
+        "title": "Serial port",
+        "description": "Pick a port or type a path such as /dev/serial/by-id/… or a pyserial URL such as socket://host:port.",
+        "data": {
+          "port": "Port",
+          "family": "Meter type"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "The meter did not answer. Check that it is powered, in range and not connected to another app.",
+      "invalid_address": "Enter a Bluetooth address of six hexadecimal pairs separated by colons.",
+      "no_devices_found": "The selected meter is no longer visible."
+    },
+    "abort": {
+      "already_configured": "This meter is already configured.",
+      "no_devices_found": "No TC66C is visible to any Bluetooth adapter or proxy.",
+      "not_supported": "This Bluetooth device is not a supported meter."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": { "scan_interval": "Poll interval" }
+      }
+    }
+  },
+  "selector": {
+    "family": {
+      "options": {
+        "um": "UM24C / UM25C / UM34C",
+        "tc66": "TC66 / TC66C"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "recording": { "name": "Recording" }
+    },
+    "button": {
+      "next_screen": { "name": "Next screen" },
+      "previous_screen": { "name": "Previous screen" },
+      "rotate_screen": { "name": "Rotate screen" },
+      "clear_group": { "name": "Clear data group" },
+      "next_group": { "name": "Next data group" }
+    },
+    "number": {
+      "brightness": { "name": "Screen brightness" },
+      "screen_timeout": { "name": "Screen timeout" },
+      "record_threshold": { "name": "Recording threshold" }
+    },
+    "select": {
+      "data_group": {
+        "name": "Data group",
+        "state": {
+          "0": "Group 0",
+          "1": "Group 1",
+          "2": "Group 2",
+          "3": "Group 3",
+          "4": "Group 4",
+          "5": "Group 5",
+          "6": "Group 6",
+          "7": "Group 7",
+          "8": "Group 8",
+          "9": "Group 9"
+        }
+      }
+    },
+    "sensor": {
+      "resistance": { "name": "Load resistance" },
+      "data_plus": { "name": "D+ voltage" },
+      "data_minus": { "name": "D- voltage" },
+      "temperature_f": { "name": "Temperature (°F)" },
+      "charging_mode": {
+        "name": "Charging mode",
+        "state": {
+          "unknown": "Unknown",
+          "qc2": "Quick Charge 2.0",
+          "qc3": "Quick Charge 3.0",
+          "apple_2_4a": "Apple 2.4 A",
+          "apple_2_1a": "Apple 2.1 A",
+          "apple_1_0a": "Apple 1.0 A",
+          "apple_0_5a": "Apple 0.5 A",
+          "dcp_1_5a": "DCP 1.5 A",
+          "samsung": "Samsung"
+        }
+      },
+      "group_charge": { "name": "Group {group} charge" },
+      "group_energy": { "name": "Group {group} energy" },
+      "selected_group_charge": { "name": "Selected group charge" },
+      "selected_group_energy": { "name": "Selected group energy" },
+      "selected_group": { "name": "Selected data group" },
+      "record_charge": { "name": "Recorded charge" },
+      "record_energy": { "name": "Recorded energy" },
+      "record_time": { "name": "Recording time" },
+      "screen": { "name": "Screen" }
+    }
+  },
+  "exceptions": {
+    "poll_failed": { "message": "Reading the meter failed: {error}" },
+    "command_failed": { "message": "Sending the command to the meter failed: {error}" }
+  }
+}

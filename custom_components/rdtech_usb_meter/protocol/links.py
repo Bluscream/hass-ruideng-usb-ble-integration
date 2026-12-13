@@ -1,0 +1,200 @@
+"""Blocking byte-stream links: Bluetooth classic RFCOMM sockets and serial ports.
+
+Every method here blocks; callers run them in an executor thread.
+"""
+
+from __future__ import annotations
+
+import socket
+from typing import Protocol
+
+import serial
+
+from .errors import TransportError
+
+READ_TIMEOUT = 1.0
+CONNECT_TIMEOUT = 15.0
+
+
+class StreamLink(Protocol):
+    """A reconnectable blocking byte stream."""
+
+    @property
+    def is_open(self) -> bool:
+        """Whether the link is currently connected."""
+        ...
+
+    def open(self) -> None:
+        """Connect; a no-op when already connected."""
+
+    def close(self) -> None:
+        """Disconnect; a no-op when already closed."""
+
+    def write(self, data: bytes) -> None:
+        """Send all of ``data``."""
+
+    def read(self, size: int) -> bytes:
+        """Return up to ``size`` bytes, or ``b""`` when nothing arrived within the read timeout."""
+        ...
+
+    def discard_input(self) -> None:
+        """Drop any bytes already received, such as the tail of an earlier frame."""
+
+
+class RfcommLink:
+    """Bluetooth classic serial port profile over a kernel RFCOMM socket (Linux/BlueZ)."""
+
+    def __init__(self, address: str, channel: int) -> None:
+        """Store the target; nothing connects until :meth:`open`."""
+        self._address = address
+        self._channel = channel
+        self._socket: socket.socket | None = None
+
+    @property
+    def is_open(self) -> bool:
+        """Whether the socket is connected."""
+        return self._socket is not None
+
+    def open(self) -> None:
+        """Connect the RFCOMM socket."""
+        if self._socket is not None:
+            return
+        try:
+            sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+        except (AttributeError, OSError) as err:
+            msg = f"This system cannot open Bluetooth RFCOMM sockets: {err}"
+            raise TransportError(msg) from err
+        sock.settimeout(CONNECT_TIMEOUT)
+        try:
+            sock.connect((self._address, self._channel))
+        except OSError as err:
+            sock.close()
+            msg = f"Could not connect to {self._address} channel {self._channel}: {err}"
+            raise TransportError(msg) from err
+        sock.settimeout(READ_TIMEOUT)
+        self._socket = sock
+
+    def close(self) -> None:
+        """Close the socket."""
+        if self._socket is not None:
+            self._socket.close()
+            self._socket = None
+
+    def _connected(self) -> socket.socket:
+        if self._socket is None:
+            msg = "RFCOMM link is not connected"
+            raise TransportError(msg)
+        return self._socket
+
+    def write(self, data: bytes) -> None:
+        """Send all bytes."""
+        try:
+            self._connected().sendall(data)
+        except OSError as err:
+            msg = f"RFCOMM write failed: {err}"
+            raise TransportError(msg) from err
+
+    def read(self, size: int) -> bytes:
+        """Receive up to ``size`` bytes."""
+        try:
+            data = self._connected().recv(size)
+        except TimeoutError:
+            return b""
+        except OSError as err:
+            msg = f"RFCOMM read failed: {err}"
+            raise TransportError(msg) from err
+        if not data:
+            msg = "The meter closed the RFCOMM connection"
+            raise TransportError(msg)
+        return data
+
+    def discard_input(self) -> None:
+        """Drain whatever is already buffered without waiting."""
+        sock = self._connected()
+        sock.settimeout(0.0)
+        try:
+            while sock.recv(4096):
+                pass
+        except BlockingIOError:
+            pass
+        except OSError as err:
+            msg = f"RFCOMM read failed: {err}"
+            raise TransportError(msg) from err
+        finally:
+            sock.settimeout(READ_TIMEOUT)
+
+
+class SerialLink:
+    """A serial port, or any pyserial URL such as ``socket://host:port`` or ``rfc2217://``."""
+
+    def __init__(self, port: str, baudrate: int) -> None:
+        """Store the target; nothing opens until :meth:`open`."""
+        self._port = port
+        self._baudrate = baudrate
+        self._serial: serial.SerialBase | None = None
+
+    @property
+    def is_open(self) -> bool:
+        """Whether the port is open."""
+        return self._serial is not None
+
+    def open(self) -> None:
+        """Open the port."""
+        if self._serial is not None:
+            return
+        try:
+            self._serial = serial.serial_for_url(
+                self._port,
+                baudrate=self._baudrate,
+                timeout=READ_TIMEOUT,
+                write_timeout=READ_TIMEOUT,
+            )
+        except (serial.SerialException, ValueError) as err:
+            msg = f"Could not open {self._port}: {err}"
+            raise TransportError(msg) from err
+
+    def close(self) -> None:
+        """Close the port."""
+        if self._serial is not None:
+            self._serial.close()
+            self._serial = None
+
+    def _opened(self) -> serial.SerialBase:
+        if self._serial is None:
+            msg = "Serial port is not open"
+            raise TransportError(msg)
+        return self._serial
+
+    def write(self, data: bytes) -> None:
+        """Write all bytes."""
+        try:
+            self._opened().write(data)
+        except serial.SerialException as err:
+            msg = f"Serial write failed: {err}"
+            raise TransportError(msg) from err
+
+    def read(self, size: int) -> bytes:
+        """Read up to ``size`` bytes, waiting at most the read timeout."""
+        try:
+            return bytes(self._opened().read(size))
+        except serial.SerialException as err:
+            msg = f"Serial read failed: {err}"
+            raise TransportError(msg) from err
+
+    def discard_input(self) -> None:
+        """Drop buffered input with zero-timeout reads.
+
+        ``reset_input_buffer`` exists only on the concrete port classes, not on the
+        ``SerialBase`` that ``serial_for_url`` is typed to return, and reading works for URL
+        handlers too.
+        """
+        port = self._opened()
+        port.timeout = 0
+        try:
+            while port.read(4096):
+                pass
+        except serial.SerialException as err:
+            msg = f"Serial read failed: {err}"
+            raise TransportError(msg) from err
+        finally:
+            port.timeout = READ_TIMEOUT

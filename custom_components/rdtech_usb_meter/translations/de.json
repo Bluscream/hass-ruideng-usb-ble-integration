@@ -1,0 +1,136 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "USB-Messgerät verbinden",
+        "description": "Wähle, wie Home Assistant das Messgerät erreicht.",
+        "menu_options": {
+          "ble": "TC66C über Bluetooth Low Energy",
+          "rfcomm": "UM24C / UM25C / UM34C über Bluetooth Classic",
+          "serial": "Serielle Schnittstelle (TC66/TC66C per USB oder serieller Port eines UM-Geräts)"
+        }
+      },
+      "ble": {
+        "title": "TC66C über Bluetooth Low Energy",
+        "description": "Wähle ein Messgerät, das ein Bluetooth-Adapter oder ESPHome-Bluetooth-Proxy sieht.",
+        "data": { "address": "Messgerät" }
+      },
+      "bluetooth_confirm": {
+        "description": "{name} einrichten? Home Assistant liest es einmal aus, um die Verbindung zu prüfen."
+      },
+      "rfcomm": {
+        "title": "UM-Serie über Bluetooth Classic",
+        "description": "Benötigt einen Bluetooth-Adapter am Home-Assistant-Host mit Classic-Unterstützung (BR/EDR); ESPHome-Proxys leiten nur Bluetooth Low Energy weiter. Koppel das Messgerät vorher, falls dein Host das verlangt (die PIN ist meist 1234).",
+        "data": {
+          "address": "Bluetooth-Adresse",
+          "channel": "RFCOMM-Kanal"
+        },
+        "data_description": {
+          "address": "Zum Beispiel 00:15:A3:00:12:34.",
+          "channel": "Die Messgeräte nutzen Kanal 1."
+        }
+      },
+      "serial": {
+        "title": "Serielle Schnittstelle",
+        "description": "Wähle einen Port oder gib einen Pfad wie /dev/serial/by-id/… oder eine pyserial-URL wie socket://host:port ein.",
+        "data": {
+          "port": "Port",
+          "family": "Gerätetyp"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Das Messgerät antwortet nicht. Prüfe, ob es Strom hat, in Reichweite ist und nicht mit einer anderen App verbunden ist.",
+      "invalid_address": "Gib eine Bluetooth-Adresse aus sechs durch Doppelpunkte getrennten Hexadezimal-Paaren ein.",
+      "no_devices_found": "Das gewählte Messgerät ist nicht mehr sichtbar."
+    },
+    "abort": {
+      "already_configured": "Dieses Messgerät ist bereits eingerichtet.",
+      "no_devices_found": "Kein Bluetooth-Adapter oder Proxy sieht ein TC66C.",
+      "not_supported": "Dieses Bluetooth-Gerät ist kein unterstütztes Messgerät."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": { "scan_interval": "Abfrageintervall" }
+      }
+    }
+  },
+  "selector": {
+    "family": {
+      "options": {
+        "um": "UM24C / UM25C / UM34C",
+        "tc66": "TC66 / TC66C"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "recording": { "name": "Aufzeichnung" }
+    },
+    "button": {
+      "next_screen": { "name": "Nächste Anzeige" },
+      "previous_screen": { "name": "Vorherige Anzeige" },
+      "rotate_screen": { "name": "Anzeige drehen" },
+      "clear_group": { "name": "Datengruppe löschen" },
+      "next_group": { "name": "Nächste Datengruppe" }
+    },
+    "number": {
+      "brightness": { "name": "Bildschirmhelligkeit" },
+      "screen_timeout": { "name": "Bildschirm-Zeitlimit" },
+      "record_threshold": { "name": "Aufzeichnungsschwelle" }
+    },
+    "select": {
+      "data_group": {
+        "name": "Datengruppe",
+        "state": {
+          "0": "Gruppe 0",
+          "1": "Gruppe 1",
+          "2": "Gruppe 2",
+          "3": "Gruppe 3",
+          "4": "Gruppe 4",
+          "5": "Gruppe 5",
+          "6": "Gruppe 6",
+          "7": "Gruppe 7",
+          "8": "Gruppe 8",
+          "9": "Gruppe 9"
+        }
+      }
+    },
+    "sensor": {
+      "resistance": { "name": "Lastwiderstand" },
+      "data_plus": { "name": "D+-Spannung" },
+      "data_minus": { "name": "D−-Spannung" },
+      "temperature_f": { "name": "Temperatur (°F)" },
+      "charging_mode": {
+        "name": "Lademodus",
+        "state": {
+          "unknown": "Unbekannt",
+          "qc2": "Quick Charge 2.0",
+          "qc3": "Quick Charge 3.0",
+          "apple_2_4a": "Apple 2,4 A",
+          "apple_2_1a": "Apple 2,1 A",
+          "apple_1_0a": "Apple 1,0 A",
+          "apple_0_5a": "Apple 0,5 A",
+          "dcp_1_5a": "DCP 1,5 A",
+          "samsung": "Samsung"
+        }
+      },
+      "group_charge": { "name": "Gruppe {group} Ladung" },
+      "group_energy": { "name": "Gruppe {group} Energie" },
+      "selected_group_charge": { "name": "Ladung der gewählten Gruppe" },
+      "selected_group_energy": { "name": "Energie der gewählten Gruppe" },
+      "selected_group": { "name": "Gewählte Datengruppe" },
+      "record_charge": { "name": "Aufgezeichnete Ladung" },
+      "record_energy": { "name": "Aufgezeichnete Energie" },
+      "record_time": { "name": "Aufzeichnungsdauer" },
+      "screen": { "name": "Anzeige" }
+    }
+  },
+  "exceptions": {
+    "poll_failed": { "message": "Das Auslesen des Messgeräts ist fehlgeschlagen: {error}" },
+    "command_failed": { "message": "Der Befehl an das Messgerät ist fehlgeschlagen: {error}" }
+  }
+}

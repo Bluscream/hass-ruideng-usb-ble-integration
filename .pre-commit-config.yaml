@@ -1,0 +1,15 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+  - repo: local
+    hooks:
+      # mypy runs from the project venv so it sees Home Assistant's own types.
+      - id: mypy
+        name: mypy
+        entry: .venv/bin/mypy custom_components tests
+        language: system
+        pass_filenames: false
+        types: [python]
