@@ -18,7 +18,9 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_PORT, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -36,6 +38,7 @@ from custom_components.ruideng_usb_meter.const import (
     Family,
     Transport,
 )
+from custom_components.ruideng_usb_meter.ownership import issue_id
 from custom_components.ruideng_usb_meter.protocol.errors import RdTechError, TransportError
 from custom_components.ruideng_usb_meter.protocol.rdusb import RdUsbClient, RdUsbStatus
 
@@ -282,12 +285,35 @@ async def test_live_server_updates_feed_entities(hass: HomeAssistant, rdusb: RdU
     # The sensor shows the last of the recorded updates.
     assert float(_state(hass, _entity_id(hass, "sensor", entry, "current"))) == pytest.approx(1.038)
     assert _state(hass, _entity_id(hass, "sensor", entry, "charging_mode")) == "dcp_1_5a"
-    # The live page names no meter type; the switch opens the entry's configured model.
-    await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
-    assert rdusb.sockets.last.emitted[-1] == (
-        "open",
-        {"version": "UM34C", "name": ANY, "rate": 2.0},
+    # The live page names no meter type and runs UM34C-Serial on /dev/rfcomm0: opening it as the
+    # entry's plain UM34C would switch rd-usb to Bluetooth, so the switch refuses.
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
+    assert all(event != "open" for event, _ in rdusb.sockets.last.emitted)
+
+
+async def test_open_without_marked_model_uses_entry_model(
+    hass: HomeAssistant, rdusb: RdUsbSim
+) -> None:
+    # No serial port configured: the entry's model is rd-usb's Bluetooth option of that type.
+    rdusb.http.clear_requests()
+    rdusb.http.get(BASE, text=LIVE_INDEX.replace('value="/dev/rfcomm0"', 'value=""'))
+    client = RdUsbClient(
+        URL(BASE), async_get_clientsession(hass), stale_after=30, model_hint="UM34C"
     )
+    await client.start()
+    await client.open_meter("Home Assistant")
+    assert rdusb.sockets.last.emitted == [("open", {"version": "UM34C", "name": ANY, "rate": 2.0})]
+
+
+async def test_open_keeps_rate_above_minimum(hass: HomeAssistant, rdusb: RdUsbSim) -> None:
+    rdusb.http.clear_requests()
+    page = index_html().replace('<option value="1" selected>', '<option value="1">')
+    rdusb.http.get(BASE, text=page.replace('<option value="5">', '<option value="5" selected>'))
+    client = RdUsbClient(URL(BASE), async_get_clientsession(hass), stale_after=30)
+    await client.start()
+    await client.open_meter("Home Assistant")
+    assert rdusb.sockets.last.emitted == [("open", {"version": "UM34C", "name": ANY, "rate": 5.0})]
 
 
 async def test_zeroconf_skips_server_used_by_switched_entry(hass: HomeAssistant) -> None:
@@ -569,6 +595,22 @@ async def test_switch_rejects_wrong_meter_type(
     )
     assert result["errors"] == {"base": "rdusb_wrong_meter"}
     assert entry.data[CONF_TRANSPORT] == Transport.SERIAL
+
+
+@pytest.mark.usefixtures("rdusb")
+async def test_rdusb_setup_clears_issue_from_direct_mode(hass: HomeAssistant) -> None:
+    entry = _rdusb_entry()
+    entry.add_to_hass(hass)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id(entry),
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="meter_held",
+    )
+    await _setup(hass, entry)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id(entry)) is None
 
 
 @pytest.mark.usefixtures("rdusb")

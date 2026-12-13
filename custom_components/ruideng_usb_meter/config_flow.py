@@ -49,7 +49,7 @@ from .const import (
 from .coordinator import build_meter
 from .flow_helpers import normalize_mac, normalize_rdusb_url, probe_rdusb, rdusb_unique_id
 from .options_flow import RdTechOptionsFlow
-from .ownership import remember_server
+from .ownership import async_remember_server
 from .protocol.errors import RdTechError
 from .protocol.rdusb import RdUsbServerInfo
 from .protocol.tc import TcReading
@@ -118,6 +118,8 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="not_supported")
         await self.async_set_unique_id(discovery_info.address)
         self._abort_if_unique_id_configured()
+        # Also read through rd-usb under another unique ID: no confirm form for a known meter.
+        self._abort_if_meter_configured(discovery_info.address)
         self._discovery = discovery_info
         self.context["title_placeholders"] = {"name": discovery_info.name}
         return await self.async_step_bluetooth_confirm()
@@ -143,7 +145,11 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_ble(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Pick a TC66C from the devices the Bluetooth integration currently sees."""
         errors: dict[str, str] = {}
-        configured = self._async_current_ids(include_ignore=False)
+        configured = self._async_current_ids(include_ignore=False) | {
+            str(entry.data[CONF_ADDRESS])
+            for entry in self._async_current_entries(include_ignore=False)
+            if entry.data.get(CONF_ADDRESS)
+        }
         found = {
             info.address: info
             for info in async_discovered_service_info(self.hass, connectable=True)
@@ -357,7 +363,7 @@ class RdTechConfigFlow(ConfigFlow, domain=DOMAIN):
             current = URL(str(existing.data[CONF_RDUSB_URL]))
             updates = {CONF_RDUSB_URL: str(current.with_host(url.host).with_port(url.port))}
         # Known even if no entry is made, so direct entries can ask it to release a meter.
-        remember_server(self.hass, str(url))
+        await async_remember_server(self.hass, str(url))
         self._abort_if_unique_id_configured(updates=updates, reload_on_update=False)
         self._async_abort_entries_match({CONF_RDUSB_URL: str(url)})
         self._rdusb_url = url

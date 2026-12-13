@@ -10,6 +10,7 @@ from typing import Any
 
 import probatio
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
+from homeassistant.const import CONF_ADDRESS
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
@@ -26,6 +27,7 @@ from .const import (
     CONF_TRANSPORT,
     DEFAULT_RELEASE_RDUSB,
     DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
     Transport,
@@ -121,9 +123,15 @@ class RdTechOptionsFlow(OptionsFlow):
                 errors[CONF_RDUSB_URL] = "invalid_url"
             elif info is None:
                 errors["base"] = "cannot_connect_rdusb"
-            elif info.model and family_of(info) != data[CONF_FAMILY]:
-                # A page naming no model is trusted to read this entry's meter.
+            elif (info.model and family_of(info) != data[CONF_FAMILY]) or (
+                info.meter_address is not None
+                and data.get(CONF_ADDRESS)
+                and info.meter_address != str(data[CONF_ADDRESS]).upper()
+            ):
+                # A page naming no model or MAC is trusted to read this entry's meter.
                 errors["base"] = "rdusb_wrong_meter"
+            elif self._url_in_use(str(url)):
+                errors["base"] = "rdusb_in_use"
             else:
                 return self._switch(
                     {
@@ -151,6 +159,15 @@ class RdTechOptionsFlow(OptionsFlow):
             data[CONF_TRANSPORT] = data.pop(CONF_DIRECT_TRANSPORT)
             return self._switch(data)
         return self.async_show_form(step_id="use_direct")
+
+    def _url_in_use(self, url: str) -> bool:
+        """Whether another entry already reads through the rd-usb server at ``url``."""
+        return any(
+            entry.entry_id != self.config_entry.entry_id
+            and entry.data.get(CONF_TRANSPORT) == Transport.RDUSB
+            and entry.data.get(CONF_RDUSB_URL) == url
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+        )
 
     def _switch(self, data: dict[str, Any]) -> ConfigFlowResult:
         # The data change reloads the entry; the unchanged options do not reload it again.

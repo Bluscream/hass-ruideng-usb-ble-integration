@@ -110,20 +110,33 @@ sure each meter has exactly one active path:
   rd-usb, aborts with *already configured* (matched by MAC; rd-usb entries store the MAC their
   server shows). Use the transport switch in the entry's options instead.
 - **rd-usb is released before a direct connect** (option *Release rd-usb sessions before
-  connecting directly*, on by default, Bluetooth entries). On setup, reload, a switch back to
-  direct and, after failed polls, at most once a minute, the integration asks every rd-usb server
-  it knows (entries, also from before a switch, and servers found by mDNS or the Supervisor)
-  whether it holds the meter. A holder gets `close` and must report *Disconnected* within 15 s.
-  If it does not, the integration does not fight: the entry stays unavailable and a repair issue
-  names the holder.
+  connecting directly*, on by default, Bluetooth entries). On setup, reload and a switch back to
+  direct, the integration asks every rd-usb server it knows (entries, also from before a switch,
+  and servers found by mDNS or the Supervisor, remembered across restarts) whether it holds the
+  meter. All servers are asked at once, for at most 5 s; a discovered server without an entry
+  that does not answer is forgotten until discovery finds it again. A holder gets `close` and
+  must report *Disconnected* within 15 s. If it does not, the integration does not fight: the
+  entry stays unavailable and a repair issue names the holder.
+  - After setup, failed polls (at most once a minute) only *look* for a holder: if rd-usb holds
+    the meter, for example because you started it there on purpose, a repair issue says so and
+    the session is left alone. Reload the entry to take the meter back.
+  - The repair issue is removed once the meter is free, when the entry switches to rd-usb, when
+    the release option is turned off, and when the entry is deleted.
   - rd-usb's start page shows the configured RFCOMM and BLE addresses, even for the `-Serial`
     variants. It does not show which MAC a `/dev/rfcommN` port is bound to, so a `-Serial` session
     is matched by the RFCOMM address rd-usb has configured. Serial-port entries have no MAC and
     are not matched.
 - **Switching to rd-usb** reloads the entry, which disconnects the direct link before the rd-usb
   client connects. The *Connected via rd-usb* switch only exists in rd-usb mode, so it never
-  competes with a direct link of the same entry. Sessions it opens use a rate of at least 2 s: at
-  1 s, rd-usb timed out continuously on a weak (-80 dBm) RFCOMM link.
+  competes with a direct link of the same entry. The switch sends rd-usb's `open` with the meter
+  type, session name and rate currently on rd-usb's page, and **rd-usb stores what it receives**.
+  A rate below 2 s is raised to 2 s, so turning the switch on changes rd-usb's saved rate from
+  1 s to 2 s (at 1 s, rd-usb timed out continuously on a weak, -80 dBm RFCOMM link); slower rates
+  are sent unchanged. When rd-usb's page marks no meter type, the entry's model is sent, unless
+  rd-usb has a serial port set (a `-Serial` variant): then the switch refuses and asks you to
+  select the model in rd-usb, because sending the plain model would move rd-usb to Bluetooth.
+  The transport switch also checks that the server's configured MAC matches the entry and that
+  no other entry already reads through that server.
 - **Busy detection.** A direct RFCOMM connect refused with `EBUSY`, `ECONNREFUSED` or host-down
   within 10 minutes of a working connection logs one warning that another client probably holds
   the meter. Retries keep the normal backoff.

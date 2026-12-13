@@ -112,7 +112,8 @@
     "error": {
       "invalid_url": "Gib eine http://- oder https://-Adresse ein.",
       "cannot_connect_rdusb": "Unter dieser Adresse antwortet kein rd-usb-Server.",
-      "rdusb_wrong_meter": "Dieser rd-usb-Server ist für einen anderen Messgerätetyp eingerichtet.",
+      "rdusb_wrong_meter": "Dieser rd-usb-Server ist für ein anderes Messgerät eingerichtet.",
+      "rdusb_in_use": "Ein anderer Eintrag liest sein Messgerät bereits über diesen rd-usb-Server.",
       "invalid_address": "Gib eine Bluetooth-Adresse aus sechs durch Doppelpunkte getrennten Hexadezimal-Paaren ein."
     }
   },
@@ -250,6 +251,10 @@
     }
   },
   "issues": {
+    "meter_in_use": {
+      "title": "{meter} wird von rd-usb verwendet",
+      "description": "rd-usb unter {holder} ist mit {meter} verbunden. Das Messgerät erlaubt nur eine Verbindung, daher überlässt Home Assistant es rd-usb. Trenne es in rd-usb und lade diesen Eintrag neu, oder stelle diesen Eintrag in den Optionen auf rd-usb um."
+    },
     "meter_held": {
       "title": "{meter} ist durch eine andere rd-usb-Sitzung belegt",
       "description": "rd-usb unter {holder} ist mit {meter} verbunden und hat die Sitzung auf Anfrage nicht geschlossen. Das Messgerät erlaubt nur eine Verbindung, daher verbindet Home Assistant sich erst direkt, wenn es frei ist. Trenne es in rd-usb oder stelle diesen Eintrag in den Optionen auf rd-usb um."

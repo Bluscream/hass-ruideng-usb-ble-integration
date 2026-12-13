@@ -389,14 +389,20 @@ class RdUsbClient:
     async def open_meter(self, fallback_session_name: str) -> None:
         """Ask rd-usb to connect to its configured meter with its current session settings.
 
-        ``open`` makes rd-usb store the name and rate it receives, so they are read fresh from
-        the start page first; the user may have changed them in rd-usb since the last read.
+        ``open`` makes rd-usb store the version, name and rate it receives, so they are read
+        fresh from the start page first; the user may have changed them in rd-usb since the last
+        read. The rate is only raised, to ``MIN_OPEN_RATE``, never lowered.
         """
         info = await self.fetch_info()
         version = info.version
         if version is None:
-            if not self._model_hint:
-                msg = "rd-usb has no meter type selected; choose one in rd-usb first"
+            # A serial port is set, so rd-usb runs a -Serial variant its page cannot mark;
+            # the entry's plain model would switch it to Bluetooth and lose that setup.
+            if not self._model_hint or info.port:
+                msg = (
+                    "rd-usb marks no meter type (for example a -Serial variant); "
+                    "select the model in rd-usb and connect there once"
+                )
                 raise RdTechError(msg)
             # The entry's model is rd-usb's option value for a Bluetooth/USB meter of that type.
             version = self._model_hint

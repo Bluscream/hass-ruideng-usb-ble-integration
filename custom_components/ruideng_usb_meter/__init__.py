@@ -15,7 +15,12 @@ from .coordinator import (
     build_meter,
     build_rdusb_runtime,
 )
-from .ownership import MeterHeldError, async_release_meter
+from .ownership import (
+    MeterHeldError,
+    async_check_holder,
+    async_clear_issue,
+    async_release_meter,
+)
 from .protocol.errors import RdTechError
 from .protocol.meters import UmMeter
 
@@ -57,15 +62,15 @@ async def _async_setup_direct(hass: HomeAssistant, entry: RdTechConfigEntry) -> 
             translation_placeholders={"holder": err.holder},
         ) from err
 
-    async def release() -> None:
-        await async_release_meter(hass, entry)
+    async def check_holder() -> None:
+        await async_check_holder(hass, entry)
 
     meter = build_meter(hass, entry.data, entry.options)
     runtime: UmRuntime | TcRuntime
     if isinstance(meter, UmMeter):
-        runtime = UmRuntime(meter, RdTechCoordinator(hass, entry, meter, release))
+        runtime = UmRuntime(meter, RdTechCoordinator(hass, entry, meter, check_holder))
     else:
-        runtime = TcRuntime(meter, RdTechCoordinator(hass, entry, meter, release))
+        runtime = TcRuntime(meter, RdTechCoordinator(hass, entry, meter, check_holder))
     try:
         await runtime.coordinator.async_config_entry_first_refresh()
     except ConfigEntryNotReady:
@@ -75,6 +80,8 @@ async def _async_setup_direct(hass: HomeAssistant, entry: RdTechConfigEntry) -> 
 
 
 async def _async_setup_rdusb(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:
+    # A repair issue from the entry's direct days no longer applies.
+    async_clear_issue(hass, entry)
     runtime = build_rdusb_runtime(hass, entry)
     try:
         await runtime.client.start()
@@ -96,6 +103,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: RdTechConfigEntry) -> b
     if unloaded:
         await entry.runtime_data.async_close()
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:
+    """Drop the entry's repair issue along with the entry."""
+    async_clear_issue(hass, entry)
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: RdTechConfigEntry) -> None:

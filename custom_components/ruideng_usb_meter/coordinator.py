@@ -45,9 +45,9 @@ from .protocol.um import UmReading
 _LOGGER = logging.getLogger(__name__)
 
 type Reading = UmReading | TcReading | RdUsbReading
-type BeforeConnect = Callable[[], Awaitable[None]]
+type CheckHolder = Callable[[], Awaitable[None]]
 # After failed polls, look for another holder of the meter at most this often.
-RELEASE_RECHECK = 60.0
+HOLDER_RECHECK = 60.0
 
 
 class _Readable[R: Reading](Protocol):
@@ -64,9 +64,13 @@ class RdTechCoordinator[R: Reading](DataUpdateCoordinator[R]):
         hass: HomeAssistant,
         entry: ConfigEntry,
         meter: _Readable[R],
-        before_connect: BeforeConnect | None = None,
+        check_holder: CheckHolder | None = None,
     ) -> None:
-        """Poll ``meter``; ``before_connect`` frees it from other holders after failures."""
+        """Poll ``meter``; after failures, ``check_holder`` reports another holder of it.
+
+        It never takes the meter away: that happens only at setup, so a user who starts rd-usb
+        on purpose is not fought every minute.
+        """
         super().__init__(
             hass,
             _LOGGER,
@@ -75,18 +79,18 @@ class RdTechCoordinator[R: Reading](DataUpdateCoordinator[R]):
             update_interval=timedelta(seconds=scan_interval(entry)),
         )
         self._meter: _Readable[R] = meter
-        self._before_connect = before_connect
-        self._next_release_check = 0.0
+        self._check_holder = check_holder
+        self._next_holder_check = 0.0
 
     async def _async_update_data(self) -> R:
         try:
             if (
-                self._before_connect is not None
+                self._check_holder is not None
                 and not self.last_update_success
-                and time.monotonic() >= self._next_release_check
+                and time.monotonic() >= self._next_holder_check
             ):
-                self._next_release_check = time.monotonic() + RELEASE_RECHECK
-                await self._before_connect()
+                self._next_holder_check = time.monotonic() + HOLDER_RECHECK
+                await self._check_holder()
             return await self._meter.read()
         except RdTechError as err:
             raise UpdateFailed(

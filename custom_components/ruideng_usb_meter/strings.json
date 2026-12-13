@@ -112,7 +112,8 @@
     "error": {
       "invalid_url": "Enter an http:// or https:// address.",
       "cannot_connect_rdusb": "No rd-usb server answered at this address.",
-      "rdusb_wrong_meter": "This rd-usb server is configured for a different type of meter.",
+      "rdusb_wrong_meter": "This rd-usb server is configured for a different meter.",
+      "rdusb_in_use": "Another entry already reads its meter through this rd-usb server.",
       "invalid_address": "Enter a Bluetooth address of six hexadecimal pairs separated by colons."
     }
   },
@@ -250,6 +251,10 @@
     }
   },
   "issues": {
+    "meter_in_use": {
+      "title": "{meter} is in use by rd-usb",
+      "description": "rd-usb at {holder} is connected to {meter}. The meter accepts only one connection, so Home Assistant leaves it to rd-usb. Disconnect it in rd-usb and reload this entry, or switch this entry to read through rd-usb in its options."
+    },
     "meter_held": {
       "title": "{meter} is held by another rd-usb session",
       "description": "rd-usb at {holder} is connected to {meter} and did not close its session when asked. The meter accepts only one connection, so Home Assistant does not connect directly until it is free. Disconnect it in rd-usb, or switch this entry to read through rd-usb in its options."
