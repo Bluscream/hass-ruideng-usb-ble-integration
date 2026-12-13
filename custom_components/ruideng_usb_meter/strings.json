@@ -130,7 +130,8 @@
       "held_by_rdusb": "The meter is held by rd-usb at {holder}, which did not release it. Disconnect it in rd-usb and try again.",
       "invalid_port": "Enter the serial port.",
       "cannot_connect": "The meter did not answer. Check that it is powered, in range and not connected to another app.",
-      "rdusb_open_failed": "rd-usb could not take over the meter, so the entry stays direct: {error}"
+      "rdusb_open_failed": "rd-usb could not take over the meter, so the entry stays direct: {error}",
+      "meter_configured": "Another entry already reads the meter at this address."
     }
   },
   "selector": {

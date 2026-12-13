@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,6 +36,17 @@ def normalize_rdusb_url(text: str) -> URL | None:
     if url.scheme not in {"http", "https"} or not url.host or url.user or url.password:
         return None
     return url.with_path(url.path.rstrip("/") + "/").with_query(None).with_fragment(None)
+
+
+def same_server(first: str, second: str) -> bool:
+    """Whether two rd-usb URLs name the same server, ignoring case, default ports and slashes.
+
+    Different names for one host (``nas``, ``nas.local``, its IP) are not resolved.
+    """
+    a, b = normalize_rdusb_url(first), normalize_rdusb_url(second)
+    if a is None or b is None:
+        return first == second
+    return (a.scheme, a.host, a.port, a.path) == (b.scheme, b.host, b.port, b.path)
 
 
 MAC_PATTERN = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
@@ -97,7 +109,9 @@ class DirectProbe:
     placeholders: dict[str, str] = field(default_factory=dict)
 
 
-async def probe_direct(hass: HomeAssistant, data: dict[str, Any]) -> DirectProbe:
+async def probe_direct(
+    hass: HomeAssistant, data: dict[str, Any], options: Mapping[str, Any] | None = None
+) -> DirectProbe:
     """Free the meter from rd-usb, then read it once over the direct transport in ``data``.
 
     A meter accepts one connection, so a Bluetooth address held by a known rd-usb server is
@@ -112,7 +126,8 @@ async def probe_direct(hass: HomeAssistant, data: dict[str, Any]) -> DirectProbe
             await async_release_server(hass, own)
     except MeterHeldError as err:
         return DirectProbe(error="held_by_rdusb", placeholders={"holder": err.holder})
-    meter = build_meter(hass, data)
+    # `options` carries e.g. the pinned local Bluetooth adapter of an existing entry.
+    meter = build_meter(hass, data, options)
     try:
         return DirectProbe(reading=await meter.read())
     except RdTechError as err:

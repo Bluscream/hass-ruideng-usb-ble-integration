@@ -50,6 +50,7 @@ from .flow_helpers import (
     normalize_rdusb_url,
     probe_direct,
     probe_rdusb,
+    same_server,
 )
 from .protocol.errors import RdTechError
 from .protocol.rdusb import RdUsbStatus
@@ -205,7 +206,7 @@ class RdTechOptionsFlow(OptionsFlow):
             data[CONF_TRANSPORT] = data.pop(CONF_DIRECT_TRANSPORT)
             # Free the meter from rd-usb (its own server too) and read it once directly
             # before saving, so a failed switch never leaves a dead entry.
-            probe = await probe_direct(self.hass, data)
+            probe = await probe_direct(self.hass, data, self.config_entry.options)
             if probe.reading is not None:
                 return self._switch(data)
             errors["base"] = probe.error
@@ -238,8 +239,10 @@ class RdTechOptionsFlow(OptionsFlow):
             direct, error = await self._direct_data(user_input)
             if direct is None:
                 errors[error] = "invalid_address" if error == CONF_ADDRESS else "invalid_port"
+            elif self._meter_in_other_entry(direct.get(CONF_ADDRESS)):
+                errors[CONF_ADDRESS] = "meter_configured"
             else:
-                probe = await probe_direct(self.hass, {**data, **direct})
+                probe = await probe_direct(self.hass, {**data, **direct}, self.config_entry.options)
                 reading = probe.reading
                 if reading is None:
                     errors["base"] = probe.error
@@ -357,7 +360,18 @@ class RdTechOptionsFlow(OptionsFlow):
         return any(
             entry.entry_id != self.config_entry.entry_id
             and entry.data.get(CONF_TRANSPORT) == Transport.RDUSB
-            and entry.data.get(CONF_RDUSB_URL) == url
+            and same_server(str(entry.data.get(CONF_RDUSB_URL, "")), url)
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+        )
+
+    def _meter_in_other_entry(self, address: object) -> bool:
+        """Whether another entry already reads the meter at ``address`` (any transport)."""
+        if not address:
+            return False
+        mac = str(address).upper()
+        return any(
+            entry.entry_id != self.config_entry.entry_id
+            and mac in {str(entry.unique_id).upper(), str(entry.data.get(CONF_ADDRESS, "")).upper()}
             for entry in self.hass.config_entries.async_entries(DOMAIN)
         )
 
