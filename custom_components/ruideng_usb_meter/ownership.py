@@ -131,23 +131,51 @@ async def async_release_meter(hass: HomeAssistant, entry: ConfigEntry) -> None:
         async_clear_issue(hass, entry)
         return
     try:
-        await async_release_address(hass, address)
+        await async_release_address(hass, address, _own_server(entry))
     except MeterHeldError as err:
         create_issue(hass, entry, err.holder, "meter_held")
         raise
     async_clear_issue(hass, entry)
 
 
-async def async_release_address(hass: HomeAssistant, address: str) -> None:
+def _own_server(entry: ConfigEntry) -> str | None:
+    """Return the rd-usb server this entry reads, or read before switching to direct."""
+    url = entry.data.get(CONF_RDUSB_URL)
+    return str(url) if url else None
+
+
+async def async_release_address(
+    hass: HomeAssistant, address: str, own_server: str | None = None
+) -> None:
     """Close every known rd-usb session on the meter at ``address``; MeterHeldError if one stays.
 
-    Also used by the config and options flows before a direct probe, where no entry exists yet.
+    ``own_server`` is the entry's own rd-usb server. It also counts as the holder when it is
+    connected to a meter whose MAC its page does not show, e.g. the add-on's pty bridge
+    ``/run/rd-usb/rfcomm0`` with ``UM34C-Serial``. Also used by the config and options flows
+    before a direct probe, where no entry exists yet.
     """
-    for url, client in await _async_holders(hass, address):
+    for url, client in await _async_holders(hass, address, own_server):
         holder = redact_url(url)
         _LOGGER.info("rd-usb at %s holds %s; closing its session first", holder, address)
         if not await _close_session(client):
             raise MeterHeldError(holder)
+
+
+async def async_release_server(hass: HomeAssistant, url: str) -> None:
+    """Close the session of the rd-usb server at ``url`` if it has one; MeterHeldError if it stays.
+
+    For an entry without a MAC (serial) switching back from its own rd-usb server.
+    """
+    client = build_rdusb_client(hass, url)
+    try:
+        info = await asyncio.wait_for(client.fetch_info(), QUERY_BUDGET)
+    except (RdTechError, TimeoutError) as err:
+        _LOGGER.info("rd-usb at %s is unreachable: %s", redact_url(url), str(err) or "timed out")
+        return
+    if info.status in {RdUsbStatus.CONNECTED, RdUsbStatus.CONNECTING}:
+        _LOGGER.info("rd-usb at %s has a session; closing it first", redact_url(url))
+        if not await _close_session(client):
+            raise MeterHeldError(redact_url(url))
 
 
 async def async_check_holder(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -158,7 +186,7 @@ async def async_check_holder(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if (address := _address(entry)) is None:
         async_clear_issue(hass, entry)
         return
-    if holders := await _async_holders(hass, address):
+    if holders := await _async_holders(hass, address, _own_server(entry)):
         holder = redact_url(holders[0][0])
         create_issue(hass, entry, holder, "meter_in_use")
         raise MeterHeldError(holder)
@@ -178,7 +206,9 @@ def create_issue(hass: HomeAssistant, entry: ConfigEntry, holder: str, key: str)
     )
 
 
-async def _async_holders(hass: HomeAssistant, address: str) -> list[tuple[str, RdUsbClient]]:
+async def _async_holders(
+    hass: HomeAssistant, address: str, own_server: str | None = None
+) -> list[tuple[str, RdUsbClient]]:
     """Ask every known server at once which of them holds ``address``.
 
     Known are the servers of entries (current or before a switch) and those from discovery.
@@ -194,7 +224,7 @@ async def _async_holders(hass: HomeAssistant, address: str) -> list[tuple[str, R
     for url, client, result in zip(urls, clients, results, strict=True):
         if isinstance(result, RdUsbServerInfo):
             servers.unreachable.discard(url)
-            if result.holds(address):
+            if result.holds(address) or (url == own_server and result.holds_unidentified):
                 holders.append((url, client))
         elif isinstance(result, RdTechError | TimeoutError):
             _unreachable(hass, servers, url, result)

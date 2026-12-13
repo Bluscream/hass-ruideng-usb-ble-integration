@@ -118,6 +118,14 @@ class RdUsbServerInfo:
         )
 
     @property
+    def holds_unidentified(self) -> bool:
+        """Whether rd-usb has, or is opening, a session with a meter whose MAC it does not show."""
+        return (
+            self.status in {RdUsbStatus.CONNECTED, RdUsbStatus.CONNECTING}
+            and self.meter_address is None
+        )
+
+    @property
     def model(self) -> str:
         """Meter model: ``UM34C`` for ``UM34C``, ``UM34C-Serial`` and ``UM34C Serial``."""
         if not self.version:

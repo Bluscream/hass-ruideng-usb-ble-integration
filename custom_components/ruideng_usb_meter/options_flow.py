@@ -43,7 +43,7 @@ from .const import (
     Family,
     Transport,
 )
-from .coordinator import build_rdusb_client
+from .coordinator import RdUsbRuntime, build_rdusb_client
 from .flow_helpers import (
     family_of,
     normalize_mac,
@@ -199,11 +199,32 @@ class RdTechOptionsFlow(OptionsFlow):
         """Go back to the direct connection this entry used before rd-usb."""
         if CONF_DIRECT_TRANSPORT not in self.config_entry.data:
             return await self.async_step_direct_setup()
+        errors: dict[str, str] = {}
+        placeholders = {"holder": ""}
         if user_input is not None:
             data = dict(self.config_entry.data)
             data[CONF_TRANSPORT] = data.pop(CONF_DIRECT_TRANSPORT)
-            return self._switch(data)
-        return self.async_show_form(step_id="use_direct")
+            # Free the meter from rd-usb (its own server too) and read it once directly
+            # before saving, so a failed switch never leaves a dead entry.
+            probe = await probe_direct(self.hass, data)
+            if probe.reading is not None:
+                return self._switch(data)
+            errors["base"] = probe.error
+            placeholders.update(probe.placeholders)
+            await self._async_reopen_rdusb()
+        return self.async_show_form(
+            step_id="use_direct", errors=errors, description_placeholders=placeholders
+        )
+
+    async def _async_reopen_rdusb(self) -> None:
+        """Give the meter back to rd-usb after a failed switch to direct."""
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        if not isinstance(runtime, RdUsbRuntime) or not runtime.client.server_connected:
+            return
+        try:
+            await runtime.client.open_meter(RDUSB_SESSION_NAME)
+        except RdTechError as err:
+            _LOGGER.warning("Could not reopen rd-usb after a failed switch: %s", err)
 
     async def async_step_direct_setup(
         self, user_input: dict[str, Any] | None = None

@@ -11,9 +11,9 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from yarl import URL
 
-from .const import Family
+from .const import CONF_RDUSB_URL, Family
 from .coordinator import build_meter, build_rdusb_client
-from .ownership import MeterHeldError, async_release_address
+from .ownership import MeterHeldError, async_release_address, async_release_server
 from .protocol.errors import RdTechError
 from .protocol.rdusb import RdUsbServerInfo
 from .protocol.tc import TcReading
@@ -100,13 +100,17 @@ async def probe_direct(hass: HomeAssistant, data: dict[str, Any]) -> DirectProbe
     """Free the meter from rd-usb, then read it once over the direct transport in ``data``.
 
     A meter accepts one connection, so a Bluetooth address held by a known rd-usb server is
-    released first, as at entry setup. Serial ports cannot be matched to rd-usb's MACs.
+    released first, as at entry setup. ``data``'s own rd-usb URL (an entry switching back from
+    rd-usb) is released even when its page shows no MAC, e.g. the add-on's pty bridge.
     """
-    if address := data.get(CONF_ADDRESS):
-        try:
-            await async_release_address(hass, str(address))
-        except MeterHeldError as err:
-            return DirectProbe(error="held_by_rdusb", placeholders={"holder": err.holder})
+    own = str(data[CONF_RDUSB_URL]) if data.get(CONF_RDUSB_URL) else None
+    try:
+        if address := data.get(CONF_ADDRESS):
+            await async_release_address(hass, str(address), own)
+        elif own is not None:
+            await async_release_server(hass, own)
+    except MeterHeldError as err:
+        return DirectProbe(error="held_by_rdusb", placeholders={"holder": err.holder})
     meter = build_meter(hass, data)
     try:
         return DirectProbe(reading=await meter.read())

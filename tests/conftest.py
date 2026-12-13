@@ -10,6 +10,7 @@ import pytest
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.ruideng_usb_meter.protocol import meters
 from custom_components.ruideng_usb_meter.protocol.tc import TcCommand
@@ -17,6 +18,7 @@ from custom_components.ruideng_usb_meter.protocol.um import UmCommand
 
 from .fakes import FakeBleClient, FakeLink, ble_client
 from .frames import TcFields, UmFields, tc_response, um_frame
+from .rdusb_fakes import SocketFactory, index_html
 
 
 @pytest.fixture(autouse=True)
@@ -168,3 +170,29 @@ def entity_registry_enabled_by_default(request: pytest.FixtureRequest) -> Genera
 def pytest_configure(config: pytest.Config) -> None:
     """Register the marker for tests that check default enablement."""
     config.addinivalue_line("markers", "real_entity_defaults: keep entity enabled defaults")
+
+
+RDUSB_BASE = "http://nas:5010/"
+
+
+@dataclass
+class RdUsbSim:
+    """A simulated rd-usb server: its start page and its Socket.IO connections."""
+
+    sockets: SocketFactory
+    http: AiohttpClientMocker
+
+    def serve(
+        self, version: str = "UM34C", status: str = "Connected", url: str = RDUSB_BASE
+    ) -> None:
+        self.http.clear_requests()
+        self.http.get(url, text=index_html(version=version, status=status))
+
+
+@pytest.fixture
+def rdusb(aioclient_mock: AiohttpClientMocker) -> Generator[RdUsbSim]:
+    factory = SocketFactory()
+    with patch("custom_components.ruideng_usb_meter.protocol.rdusb.socketio.AsyncClient", factory):
+        simulator = RdUsbSim(factory, aioclient_mock)
+        simulator.serve()
+        yield simulator

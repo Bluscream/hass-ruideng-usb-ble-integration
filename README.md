@@ -167,7 +167,10 @@ exactly like their direct-mode counterparts.
   type, or the entry's model; the `-Serial` variant when rd-usb has a serial port set) and must
   report *Connected* within 30 s. If it does not, the step fails with the reason and the entry
   stays direct.
-- *Switch back to the direct connection* returns it to the settings it had before.
+- *Switch back to the direct connection* returns it to the settings it had before. It first
+  closes rd-usb's session, including on the entry's own server when its page shows no MAC (the
+  add-on's serial bridge), and reads the meter once directly. If that fails, the step shows why
+  and rd-usb is asked to reopen the meter.
 - *Connect directly instead* (entries created from an rd-usb server) asks for the direct
   connection (Bluetooth classic, BLE or serial; the MAC is prefilled from rd-usb), frees the meter
   from rd-usb, checks that it answers and then switches.
